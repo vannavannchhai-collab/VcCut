@@ -13,6 +13,7 @@ struct ExportView: View {
     @State private var exportedURL: URL?
     @State private var errorMessage: String?
     @State private var savedToPhotos = false
+    @State private var includeWatermark = false
 
     private let engine = VideoCompositionEngine()
 
@@ -68,6 +69,9 @@ struct ExportView: View {
                         Text("Exporting \(resolution.rawValue) • \(fps.label) • \(Int(progress * 100))%")
                             .font(.headline)
                             .foregroundColor(.white)
+                        Toggle("Show VcCut Watermark", isOn: $includeWatermark)
+                            .tint(Color(hex: "#00F0FF"))
+                            .padding(.horizontal, 32)
                         Text("Keep VcCut open while rendering...")
                             .font(.caption)
                             .foregroundColor(.gray)
@@ -94,12 +98,14 @@ struct ExportView: View {
                 project,
                 resolution: resolution,
                 fps: fps,
+                includeWatermark: includeWatermark,
                 mediaURLProvider: { store.mediaURL(for: $0) }
             ) { p in
                 Task { @MainActor in
                     self.progress = p
                 }
             }
+            Haptics.success()
             exportedURL = url
         } catch {
             errorMessage = error.localizedDescription
