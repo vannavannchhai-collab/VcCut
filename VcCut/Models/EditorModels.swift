@@ -130,6 +130,8 @@ struct ColorAdjustment: Codable, Hashable {
     var contrast: Double = 1.0
     var saturation: Double = 1.0
     var exposure: Double = 0.0
+    var sharpen: Double = 0.0
+    var temperature: Double = 6500.0
     var vignette: Double = 0.0
 }
 
@@ -147,6 +149,8 @@ struct TrackClip: Identifiable, Codable, Hashable {
     var fadeOutDuration: Double = 0.0
     var rotationDegrees: Int = 0
     var isFlippedHorizontal: Bool = false
+    var opacity: Double = 1.0
+    var removeBackground: Bool = false
     var filter: FilterPreset = .none
     var effect: VideoEffectPreset = .none
     var adjustment: ColorAdjustment = ColorAdjustment()
