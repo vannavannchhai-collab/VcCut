@@ -1,5 +1,6 @@
 import SwiftUI
 import AVKit
+import UniformTypeIdentifiers
 
 struct EditorView: View {
     @EnvironmentObject var store: ProjectStore
@@ -16,12 +17,15 @@ struct EditorView: View {
                 previewCanvas
                 playbackControls
                 TimelineView(viewModel: viewModel)
-                    .frame(height: 190)
+                    .frame(height: 185)
                 ToolPanels(viewModel: viewModel)
                 bottomTabBar
             }
         }
         .navigationBarBackButtonHidden(true)
+        .onDisappear {
+            viewModel.cleanup()
+        }
         .sheet(isPresented: $viewModel.showExportSheet) {
             ExportView(project: viewModel.project, resolution: exportResolution)
                 .environmentObject(store)
@@ -32,11 +36,32 @@ struct EditorView: View {
             }
             .environmentObject(store)
         }
+        .fileImporter(
+            isPresented: $viewModel.showAudioImporter,
+            allowedContentTypes: [.audio, .mp3, .mpeg4Audio, .wav],
+            allowsMultipleSelection: false
+        ) { result in
+            if case .success(let urls) = result, let url = urls.first {
+                Task { await importAudioFile(url) }
+            }
+        }
+    }
+
+    private func importAudioFile(_ url: URL) async {
+        let accessing = url.startAccessingSecurityScopedResource()
+        defer { if accessing { url.stopAccessingSecurityScopedResource() } }
+        let fileName = "\(UUID().uuidString)_\(url.lastPathComponent)"
+        let dest = store.mediaURL(for: fileName)
+        try? FileManager.default.copyItem(at: url, to: dest)
+        let asset = AVURLAsset(url: dest)
+        let dur = (try? await asset.load(.duration).seconds) ?? 10.0
+        viewModel.addAudioClip(title: url.deletingPathExtension().lastPathComponent, fileName: fileName, duration: dur)
     }
 
     private var topBar: some View {
         HStack {
             Button {
+                viewModel.cleanup()
                 dismiss()
             } label: {
                 Image(systemName: "chevron.left")
@@ -76,14 +101,14 @@ struct EditorView: View {
             }
         }
         .padding(.horizontal, 16)
-        .padding(.vertical, 10)
+        .padding(.vertical, 8)
     }
 
     private var previewCanvas: some View {
         GeometryReader { geo in
             let ratio = viewModel.project.aspectRatio.ratio
             let maxW = geo.size.width - 24
-            let maxH = geo.size.height - 12
+            let maxH = geo.size.height - 10
             let fitW = min(maxW, maxH * ratio)
             let fitH = fitW / ratio
 
@@ -99,7 +124,7 @@ struct EditorView: View {
                     if viewModel.currentTime >= overlay.startTime &&
                         viewModel.currentTime <= overlay.startTime + overlay.duration {
                         Text(overlay.text)
-                            .font(.system(size: overlay.fontSize * 0.5, weight: .bold))
+                            .font(.system(size: overlay.fontSize * 0.5, weight: .bold, design: overlay.fontStyle.design))
                             .foregroundColor(Color(hex: overlay.colorHex))
                             .padding(.horizontal, 10)
                             .padding(.vertical, 5)
@@ -136,8 +161,17 @@ struct EditorView: View {
                     if viewModel.currentTime >= sticker.startTime &&
                         viewModel.currentTime <= sticker.startTime + sticker.duration {
                         Text(sticker.symbol)
-                            .font(.system(size: 40 * sticker.scale))
+                            .font(.system(size: 42 * sticker.scale))
                             .position(x: sticker.positionX * fitW, y: sticker.positionY * fitH)
+                            .gesture(
+                                DragGesture()
+                                    .onChanged { val in
+                                        var updated = sticker
+                                        updated.positionX = min(0.95, max(0.05, val.location.x / fitW))
+                                        updated.positionY = min(0.95, max(0.05, val.location.y / fitH))
+                                        viewModel.updateSticker(updated)
+                                    }
+                            )
                     }
                 }
             }
@@ -184,22 +218,25 @@ struct EditorView: View {
     }
 
     private var bottomTabBar: some View {
-        HStack(spacing: 0) {
-            ForEach(EditorToolTab.allCases) { tab in
-                Button {
-                    viewModel.activeToolTab = tab
-                } label: {
-                    VStack(spacing: 4) {
-                        Image(systemName: tab.systemImage)
-                            .font(.system(size: 16))
-                        Text(tab.rawValue)
-                            .font(.caption2)
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 4) {
+                ForEach(EditorToolTab.allCases) { tab in
+                    Button {
+                        viewModel.activeToolTab = tab
+                    } label: {
+                        VStack(spacing: 4) {
+                            Image(systemName: tab.systemImage)
+                                .font(.system(size: 16))
+                            Text(tab.rawValue)
+                                .font(.caption2)
+                        }
+                        .foregroundColor(viewModel.activeToolTab == tab ? Color(hex: "#00F0FF") : .white.opacity(0.75))
+                        .frame(width: 58)
+                        .padding(.vertical, 8)
                     }
-                    .foregroundColor(viewModel.activeToolTab == tab ? Color(hex: "#00F0FF") : .white.opacity(0.75))
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 8)
                 }
             }
+            .padding(.horizontal, 8)
         }
         .background(Color(hex: "#12121A"))
     }
