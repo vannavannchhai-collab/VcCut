@@ -3,6 +3,7 @@ import AVFoundation
 import CoreImage
 import UIKit
 import SwiftUI
+import Vision
 
 enum ExportResolution: String, CaseIterable, Identifiable {
     case p720 = "720p"
@@ -128,6 +129,9 @@ final class VideoCompositionEngine: @unchecked Sendable {
 
             let matchedEntry = clipMetadataRanges.first(where: { $0.0.containsTime(requestTime) })
             if let matched = matchedEntry?.1 {
+                if matched.removeBackground {
+                    outputImage = self.applyPersonCutout(to: request.sourceImage)
+                }
                 outputImage = self.applyFiltersAndEffects(to: outputImage, clip: matched, extent: request.sourceImage.extent)
 
                 if matched.rotationDegrees != 0 || matched.isFlippedHorizontal {
@@ -157,6 +161,14 @@ final class VideoCompositionEngine: @unchecked Sendable {
                 .scaledBy(x: fitScale, y: fitScale)
                 .translatedBy(x: tx / fitScale, y: ty / fitScale)
             var foreground = outputImage.transformed(by: fgTransform)
+
+            if let matched = matchedEntry?.1, matched.opacity < 0.99 {
+                if let alphaFilter = CIFilter(name: "CIColorMatrix") {
+                    alphaFilter.setValue(foreground, forKey: kCIInputImageKey)
+                    alphaFilter.setValue(CIVector(x: 0, y: 0, z: 0, w: CGFloat(matched.opacity)), forKey: "inputAVector")
+                    foreground = alphaFilter.outputImage ?? foreground
+                }
+            }
 
             if let (range, clip) = matchedEntry, clip.transitionOut != .none {
                 let remaining = CMTimeSubtract(range.end, requestTime).seconds
@@ -201,7 +213,7 @@ final class VideoCompositionEngine: @unchecked Sendable {
                 let bgTransform = CGAffineTransform(translationX: -sourceExtent.origin.x, y: -sourceExtent.origin.y)
                     .scaledBy(x: fillScale, y: fillScale)
                     .translatedBy(x: btx / fillScale, y: bty / fillScale)
-                let stretched = outputImage.transformed(by: bgTransform).clampedToExtent()
+                let stretched = request.sourceImage.transformed(by: bgTransform).clampedToExtent()
                 bgImage = stretched.applyingGaussianBlur(sigma: 24).cropped(to: CGRect(origin: .zero, size: renderSize))
             }
 
@@ -281,6 +293,29 @@ final class VideoCompositionEngine: @unchecked Sendable {
         return (composition, videoComposition, audioMix)
     }
 
+    private func applyPersonCutout(to source: CIImage) -> CIImage {
+        let req = VNGeneratePersonSegmentationRequest()
+        req.qualityLevel = .balanced
+        req.outputPixelFormat = kCVPixelFormatType_OneComponent8
+        let handler = VNImageRequestHandler(ciImage: source, options: [:])
+        do {
+            try handler.perform([req])
+            if let maskPixel = req.results?.first?.pixelBuffer {
+                var maskImage = CIImage(cvPixelBuffer: maskPixel)
+                let sx = source.extent.width / maskImage.extent.width
+                let sy = source.extent.height / maskImage.extent.height
+                maskImage = maskImage.transformed(by: CGAffineTransform(scaleX: sx, y: sy))
+                if let blend = CIFilter(name: "CIBlendWithMask") {
+                    blend.setValue(source, forKey: kCIInputImageKey)
+                    blend.setValue(CIImage.empty(), forKey: kCIInputBackgroundImageKey)
+                    blend.setValue(maskImage, forKey: kCIInputMaskImageKey)
+                    return blend.outputImage ?? source
+                }
+            }
+        } catch {}
+        return source
+    }
+
     private func applyFiltersAndEffects(to image: CIImage, clip: TrackClip, extent: CGRect) -> CIImage {
         var result = image
 
@@ -296,6 +331,19 @@ final class VideoCompositionEngine: @unchecked Sendable {
             exp.setValue(result, forKey: kCIInputImageKey)
             exp.setValue(clip.adjustment.exposure, forKey: kCIInputEVKey)
             if let out = exp.outputImage { result = out }
+        }
+
+        if clip.adjustment.sharpen > 0.05, let sh = CIFilter(name: "CISharpenLuminance") {
+            sh.setValue(result, forKey: kCIInputImageKey)
+            sh.setValue(clip.adjustment.sharpen, forKey: kCIInputSharpnessKey)
+            if let out = sh.outputImage { result = out }
+        }
+
+        if abs(clip.adjustment.temperature - 6500.0) > 50, let temp = CIFilter(name: "CITemperatureAndTint") {
+            temp.setValue(result, forKey: kCIInputImageKey)
+            temp.setValue(CIVector(x: CGFloat(clip.adjustment.temperature), y: 0), forKey: "inputNeutral")
+            temp.setValue(CIVector(x: 6500, y: 0), forKey: "inputTargetNeutral")
+            if let out = temp.outputImage { result = out }
         }
 
         if clip.adjustment.vignette > 0.05, let vig = CIFilter(name: "CIVignette") {
