@@ -38,7 +38,8 @@ final class VideoCompositionEngine: @unchecked Sendable {
         mediaURLProvider: (String) -> URL,
         includeOverlaysForExport: Bool = false,
         exportResolution: ExportResolution = .p1080,
-        exportFPS: ExportFPS = .fps30
+        exportFPS: ExportFPS = .fps30,
+        includeWatermark: Bool = false
     ) async throws -> (AVComposition, AVVideoComposition?, AVAudioMix?) {
         let composition = AVMutableComposition()
         guard let videoTrack = composition.addMutableTrack(
@@ -122,6 +123,7 @@ final class VideoCompositionEngine: @unchecked Sendable {
             height: baseSize.height * exportResolution.scaleFactor
         )
         let bgStyle = project.backgroundStyle
+        let frameStyle = project.frameStyle
 
         let videoComposition = AVMutableVideoComposition(asset: composition) { request in
             var outputImage = request.sourceImage.clampedToExtent()
@@ -131,6 +133,9 @@ final class VideoCompositionEngine: @unchecked Sendable {
             if let matched = matchedEntry?.1 {
                 if matched.removeBackground {
                     outputImage = self.applyPersonCutout(to: request.sourceImage)
+                }
+                if matched.chromaKeyGreen {
+                    outputImage = self.applyGreenScreenKey(to: outputImage)
                 }
                 outputImage = self.applyFiltersAndEffects(to: outputImage, clip: matched, extent: request.sourceImage.extent)
 
@@ -161,6 +166,31 @@ final class VideoCompositionEngine: @unchecked Sendable {
                 .scaledBy(x: fitScale, y: fitScale)
                 .translatedBy(x: tx / fitScale, y: ty / fitScale)
             var foreground = outputImage.transformed(by: fgTransform)
+
+            if let matched = matchedEntry?.1, matched.motionFX != .none {
+                let t = requestTime.seconds
+                let cx = renderSize.width / 2
+                let cy = renderSize.height / 2
+                switch matched.motionFX {
+                case .pulseBeat:
+                    let beat = 1.0 + 0.08 * abs(sin(t * .pi * 2.0))
+                    let zt = CGAffineTransform(translationX: cx, y: cy)
+                        .scaledBy(x: beat, y: beat)
+                        .translatedBy(x: -cx, y: -cy)
+                    foreground = foreground.transformed(by: zt)
+                case .shake:
+                    let dx = CGFloat(sin(t * 28.0) * 16.0)
+                    let dy = CGFloat(cos(t * 35.0) * 12.0)
+                    foreground = foreground.transformed(by: CGAffineTransform(translationX: dx, y: dy))
+                case .flashBeat:
+                    let flashAlpha = CGFloat(max(0, sin(t * .pi * 4.0))) * 0.45
+                    let flash = CIImage(color: CIColor(red: 1, green: 1, blue: 1, alpha: flashAlpha))
+                        .cropped(to: CGRect(origin: .zero, size: renderSize))
+                    foreground = flash.composited(over: foreground)
+                case .none:
+                    break
+                }
+            }
 
             if let matched = matchedEntry?.1, matched.opacity < 0.99 {
                 if let alphaFilter = CIFilter(name: "CIColorMatrix") {
@@ -194,6 +224,12 @@ final class VideoCompositionEngine: @unchecked Sendable {
                             .scaledBy(x: zoomScale, y: zoomScale)
                             .translatedBy(x: -cx, y: -cy)
                         foreground = foreground.transformed(by: zt)
+                    case .slideLeft:
+                        let offsetX = -renderSize.width * CGFloat(1.0 - progress)
+                        foreground = foreground.transformed(by: CGAffineTransform(translationX: offsetX, y: 0))
+                    case .blurFade:
+                        let blurAmt = (1.0 - progress) * 20.0
+                        foreground = foreground.applyingGaussianBlur(sigma: blurAmt)
                     case .none:
                         break
                     }
@@ -217,13 +253,30 @@ final class VideoCompositionEngine: @unchecked Sendable {
                 bgImage = stretched.applyingGaussianBlur(sigma: 24).cropped(to: CGRect(origin: .zero, size: renderSize))
             }
 
-            let composited = foreground.composited(over: bgImage).cropped(to: CGRect(origin: .zero, size: renderSize))
+            var composited = foreground.composited(over: bgImage).cropped(to: CGRect(origin: .zero, size: renderSize))
+
+            // Apply Canvas Frame Overlay
+            switch frameStyle {
+            case .none:
+                break
+            case .cinema:
+                let barH = renderSize.height * 0.11
+                let topBar = CIImage(color: .black).cropped(to: CGRect(x: 0, y: renderSize.height - barH, width: renderSize.width, height: barH))
+                let botBar = CIImage(color: .black).cropped(to: CGRect(x: 0, y: 0, width: renderSize.width, height: barH))
+                composited = topBar.composited(over: botBar.composited(over: composited))
+            case .polaroid:
+                let inset: CGFloat = 28.0 * exportResolution.scaleFactor
+                let inner = composited.transformed(by: CGAffineTransform(scaleX: (renderSize.width - inset * 2) / renderSize.width, y: (renderSize.height - inset * 2) / renderSize.height).translatedBy(x: inset, y: inset))
+                let whiteFrame = CIImage(color: .white).cropped(to: CGRect(origin: .zero, size: renderSize))
+                composited = inner.composited(over: whiteFrame)
+            }
+
             request.finish(with: composited, context: self.ciContext)
         }
         videoComposition.renderSize = renderSize
         videoComposition.frameDuration = CMTime(value: 1, timescale: Int32(exportFPS.rawValue))
 
-        if includeOverlaysForExport && (!project.textOverlays.isEmpty || !project.stickers.isEmpty) {
+        if includeOverlaysForExport && (!project.textOverlays.isEmpty || !project.stickers.isEmpty || !project.drawings.isEmpty || includeWatermark) {
             let parentLayer = CALayer()
             let videoLayer = CALayer()
             parentLayer.frame = CGRect(origin: .zero, size: renderSize)
@@ -281,6 +334,44 @@ final class VideoCompositionEngine: @unchecked Sendable {
                 parentLayer.addSublayer(stickerLayer)
             }
 
+            for stroke in project.drawings where stroke.points.count > 1 {
+                let shape = CAShapeLayer()
+                let path = CGMutablePath()
+                let first = stroke.points[0]
+                path.move(to: CGPoint(x: first.x * renderSize.width, y: (1.0 - first.y) * renderSize.height))
+                for pt in stroke.points.dropFirst() {
+                    path.addLine(to: CGPoint(x: pt.x * renderSize.width, y: (1.0 - pt.y) * renderSize.height))
+                }
+                shape.path = path
+                shape.strokeColor = UIColor(Color(hex: stroke.colorHex)).cgColor
+                shape.fillColor = nil
+                shape.lineWidth = CGFloat(stroke.lineWidth) * exportResolution.scaleFactor
+                shape.lineCap = .round
+                shape.lineJoin = .round
+                shape.opacity = 0
+
+                let anim = CABasicAnimation(keyPath: "opacity")
+                anim.fromValue = 1.0
+                anim.toValue = 1.0
+                anim.beginTime = AVCoreAnimationBeginTimeAtZero + stroke.startTime
+                anim.duration = stroke.duration
+                anim.isRemovedOnCompletion = false
+                shape.add(anim, forKey: "showStroke")
+                parentLayer.addSublayer(shape)
+            }
+
+            if includeWatermark {
+                let wm = CATextLayer()
+                wm.string = "VcCut"
+                wm.fontSize = 26 * exportResolution.scaleFactor
+                wm.foregroundColor = UIColor.white.withAlphaComponent(0.65).cgColor
+                wm.alignmentMode = .right
+                let w: CGFloat = 140 * exportResolution.scaleFactor
+                let h: CGFloat = 36 * exportResolution.scaleFactor
+                wm.frame = CGRect(x: renderSize.width - w - 24, y: 24, width: w, height: h)
+                parentLayer.addSublayer(wm)
+            }
+
             videoComposition.animationTool = AVVideoCompositionCoreAnimationTool(
                 postProcessingAsVideoLayer: videoLayer,
                 in: parentLayer
@@ -313,6 +404,36 @@ final class VideoCompositionEngine: @unchecked Sendable {
                 }
             }
         } catch {}
+        return source
+    }
+
+    private func applyGreenScreenKey(to source: CIImage) -> CIImage {
+        let size = 32
+        var cubeData = [Float](repeating: 0, count: size * size * size * 4)
+        var offset = 0
+        for b in 0..<size {
+            let blue = Float(b) / Float(size - 1)
+            for g in 0..<size {
+                let green = Float(g) / Float(size - 1)
+                for r in 0..<size {
+                    let red = Float(r) / Float(size - 1)
+                    let isGreen = (green > 0.35 && green > red * 1.25 && green > blue * 1.25)
+                    let alpha: Float = isGreen ? 0.0 : 1.0
+                    cubeData[offset] = red * alpha
+                    cubeData[offset + 1] = green * alpha
+                    cubeData[offset + 2] = blue * alpha
+                    cubeData[offset + 3] = alpha
+                    offset += 4
+                }
+            }
+        }
+        let data = Data(bytes: &cubeData, count: cubeData.count * MemoryLayout<Float>.size)
+        if let cube = CIFilter(name: "CIColorCube") {
+            cube.setValue(size, forKey: "inputCubeDimension")
+            cube.setValue(data, forKey: "inputCubeData")
+            cube.setValue(source, forKey: kCIInputImageKey)
+            return cube.outputImage ?? source
+        }
         return source
     }
 
@@ -353,7 +474,32 @@ final class VideoCompositionEngine: @unchecked Sendable {
             if let out = vig.outputImage { result = out }
         }
 
-        if let filterName = clip.filter.ciFilterName, let fx = CIFilter(name: filterName) {
+        if let recipe = clip.customFilterRecipe {
+            if let c = CIFilter(name: "CIColorControls") {
+                c.setValue(result, forKey: kCIInputImageKey)
+                c.setValue(recipe.brightness, forKey: kCIInputBrightnessKey)
+                c.setValue(recipe.contrast, forKey: kCIInputContrastKey)
+                c.setValue(recipe.saturation, forKey: kCIInputSaturationKey)
+                if let out = c.outputImage { result = out }
+            }
+            if abs(recipe.temperature - 6500.0) > 50, let t = CIFilter(name: "CITemperatureAndTint") {
+                t.setValue(result, forKey: kCIInputImageKey)
+                t.setValue(CIVector(x: CGFloat(recipe.temperature), y: 0), forKey: "inputNeutral")
+                t.setValue(CIVector(x: 6500, y: 0), forKey: "inputTargetNeutral")
+                if let out = t.outputImage { result = out }
+            }
+            if recipe.vignette > 0.05, let v = CIFilter(name: "CIVignette") {
+                v.setValue(result, forKey: kCIInputImageKey)
+                v.setValue(recipe.vignette, forKey: kCIInputIntensityKey)
+                v.setValue(1.5, forKey: kCIInputRadiusKey)
+                if let out = v.outputImage { result = out }
+            }
+            if let filterName = recipe.ciFilter, let fx = CIFilter(name: filterName) {
+                fx.setValue(result, forKey: kCIInputImageKey)
+                if filterName == "CIVibrance" { fx.setValue(0.85, forKey: "inputAmount") }
+                if let out = fx.outputImage { result = out }
+            }
+        } else if let filterName = clip.filter.ciFilterName, let fx = CIFilter(name: filterName) {
             fx.setValue(result, forKey: kCIInputImageKey)
             if filterName == "CIVibrance" {
                 fx.setValue(0.85, forKey: "inputAmount")
@@ -365,35 +511,136 @@ final class VideoCompositionEngine: @unchecked Sendable {
         case .none:
             break
         case .bloom:
-            if let bloom = CIFilter(name: "CIBloom") {
-                bloom.setValue(result, forKey: kCIInputImageKey)
-                bloom.setValue(12.0, forKey: kCIInputRadiusKey)
-                bloom.setValue(0.8, forKey: kCIInputIntensityKey)
-                if let out = bloom.outputImage { result = out }
+            if let f = CIFilter(name: "CIBloom") {
+                f.setValue(result, forKey: kCIInputImageKey)
+                f.setValue(12.0, forKey: kCIInputRadiusKey)
+                f.setValue(0.8, forKey: kCIInputIntensityKey)
+                if let out = f.outputImage { result = out }
             }
         case .zoomBlur:
-            if let zb = CIFilter(name: "CIZoomBlur") {
-                zb.setValue(result, forKey: kCIInputImageKey)
-                zb.setValue(CIVector(x: extent.midX, y: extent.midY), forKey: kCIInputCenterKey)
-                zb.setValue(12.0, forKey: "inputAmount")
-                if let out = zb.outputImage { result = out }
+            if let f = CIFilter(name: "CIZoomBlur") {
+                f.setValue(result, forKey: kCIInputImageKey)
+                f.setValue(CIVector(x: extent.midX, y: extent.midY), forKey: kCIInputCenterKey)
+                f.setValue(12.0, forKey: "inputAmount")
+                if let out = f.outputImage { result = out }
             }
         case .pixelate:
-            if let pix = CIFilter(name: "CIPixellate") {
-                pix.setValue(result, forKey: kCIInputImageKey)
-                pix.setValue(18.0, forKey: kCIInputScaleKey)
-                if let out = pix.outputImage { result = out }
+            if let f = CIFilter(name: "CIPixellate") {
+                f.setValue(result, forKey: kCIInputImageKey)
+                f.setValue(18.0, forKey: kCIInputScaleKey)
+                if let out = f.outputImage { result = out }
             }
         case .comic:
-            if let comic = CIFilter(name: "CIComicEffect") {
-                comic.setValue(result, forKey: kCIInputImageKey)
-                if let out = comic.outputImage { result = out }
+            if let f = CIFilter(name: "CIComicEffect") {
+                f.setValue(result, forKey: kCIInputImageKey)
+                if let out = f.outputImage { result = out }
             }
         case .halftone:
-            if let ht = CIFilter(name: "CICMYKHalftone") {
-                ht.setValue(result, forKey: kCIInputImageKey)
-                ht.setValue(8.0, forKey: kCIInputWidthKey)
-                if let out = ht.outputImage { result = out }
+            if let f = CIFilter(name: "CICMYKHalftone") {
+                f.setValue(result, forKey: kCIInputImageKey)
+                f.setValue(8.0, forKey: kCIInputWidthKey)
+                if let out = f.outputImage { result = out }
+            }
+        case .crystal:
+            if let f = CIFilter(name: "CICrystallize") {
+                f.setValue(result, forKey: kCIInputImageKey)
+                f.setValue(18.0, forKey: kCIInputRadiusKey)
+                if let out = f.outputImage { result = out }
+            }
+        case .edges:
+            if let f = CIFilter(name: "CIEdges") {
+                f.setValue(result, forKey: kCIInputImageKey)
+                f.setValue(4.0, forKey: kCIInputIntensityKey)
+                if let out = f.outputImage { result = out }
+            }
+        case .thermal:
+            if let f = CIFilter(name: "CIFalseColor") {
+                f.setValue(result, forKey: kCIInputImageKey)
+                f.setValue(CIColor(red: 0.1, green: 0.0, blue: 0.6), forKey: "inputColor0")
+                f.setValue(CIColor(red: 1.0, green: 0.85, blue: 0.1), forKey: "inputColor1")
+                if let out = f.outputImage { result = out }
+            }
+        case .kaleidoscope:
+            if let f = CIFilter(name: "CIKaleidoscope") {
+                f.setValue(result, forKey: kCIInputImageKey)
+                f.setValue(6, forKey: "inputCount")
+                f.setValue(CIVector(x: extent.midX, y: extent.midY), forKey: kCIInputCenterKey)
+                if let out = f.outputImage { result = out }
+            }
+        case .motionBlur:
+            if let f = CIFilter(name: "CIMotionBlur") {
+                f.setValue(result, forKey: kCIInputImageKey)
+                f.setValue(20.0, forKey: kCIInputRadiusKey)
+                if let out = f.outputImage { result = out }
+            }
+        case .twirl:
+            if let f = CIFilter(name: "CITwirlDistortion") {
+                f.setValue(result, forKey: kCIInputImageKey)
+                f.setValue(CIVector(x: extent.midX, y: extent.midY), forKey: kCIInputCenterKey)
+                f.setValue(min(extent.width, extent.height) * 0.4, forKey: kCIInputRadiusKey)
+                if let out = f.outputImage { result = out }
+            }
+        case .vhs:
+            if let f = CIFilter(name: "CIColorPosterize") {
+                f.setValue(result, forKey: kCIInputImageKey)
+                f.setValue(6.0, forKey: "inputLevels")
+                if let out = f.outputImage { result = out }
+            }
+        case .invert:
+            if let f = CIFilter(name: "CIColorInvert") {
+                f.setValue(result, forKey: kCIInputImageKey)
+                if let out = f.outputImage { result = out }
+            }
+        case .pointillize:
+            if let f = CIFilter(name: "CIPointillize") {
+                f.setValue(result, forKey: kCIInputImageKey)
+                f.setValue(14.0, forKey: kCIInputRadiusKey)
+                if let out = f.outputImage { result = out }
+            }
+        case .spotlight:
+            if let f = CIFilter(name: "CISpotLight") {
+                f.setValue(result, forKey: kCIInputImageKey)
+                if let out = f.outputImage { result = out }
+            }
+        case .glowVignette:
+            if let f = CIFilter(name: "CIGloom") {
+                f.setValue(result, forKey: kCIInputImageKey)
+                f.setValue(10.0, forKey: kCIInputRadiusKey)
+                f.setValue(0.8, forKey: kCIInputIntensityKey)
+                if let out = f.outputImage { result = out }
+            }
+        case .sepia:
+            if let f = CIFilter(name: "CISepiaTone") {
+                f.setValue(result, forKey: kCIInputImageKey)
+                f.setValue(0.9, forKey: kCIInputIntensityKey)
+                if let out = f.outputImage { result = out }
+            }
+        case .xray:
+            if let f = CIFilter(name: "CIXRay") {
+                f.setValue(result, forKey: kCIInputImageKey)
+                if let out = f.outputImage { result = out }
+            }
+        case .bump:
+            if let f = CIFilter(name: "CIBumpDistortion") {
+                f.setValue(result, forKey: kCIInputImageKey)
+                f.setValue(CIVector(x: extent.midX, y: extent.midY), forKey: kCIInputCenterKey)
+                f.setValue(min(extent.width, extent.height) * 0.45, forKey: kCIInputRadiusKey)
+                f.setValue(0.6, forKey: kCIInputScaleKey)
+                if let out = f.outputImage { result = out }
+            }
+        case .kaleido12:
+            if let f = CIFilter(name: "CIKaleidoscope") {
+                f.setValue(result, forKey: kCIInputImageKey)
+                f.setValue(12, forKey: "inputCount")
+                f.setValue(CIVector(x: extent.midX, y: extent.midY), forKey: kCIInputCenterKey)
+                if let out = f.outputImage { result = out }
+            }
+        case .rgbSplit:
+            let shifted = result.transformed(by: CGAffineTransform(translationX: 12, y: 0))
+            if let f = CIFilter(name: "CIAdditionCompositing") {
+                f.setValue(shifted, forKey: kCIInputImageKey)
+                f.setValue(result, forKey: kCIInputBackgroundImageKey)
+                if let out = f.outputImage { result = out }
             }
         }
 
@@ -404,6 +651,7 @@ final class VideoCompositionEngine: @unchecked Sendable {
         _ project: VideoProject,
         resolution: ExportResolution,
         fps: ExportFPS,
+        includeWatermark: Bool = false,
         mediaURLProvider: (String) -> URL,
         progressHandler: @escaping @Sendable (Float) -> Void
     ) async throws -> URL {
@@ -412,7 +660,8 @@ final class VideoCompositionEngine: @unchecked Sendable {
             mediaURLProvider: mediaURLProvider,
             includeOverlaysForExport: true,
             exportResolution: resolution,
-            exportFPS: fps
+            exportFPS: fps,
+            includeWatermark: includeWatermark
         )
 
         let outputURL = FileManager.default.temporaryDirectory
