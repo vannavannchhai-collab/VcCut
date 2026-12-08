@@ -44,6 +44,10 @@ final class EditorViewModel: ObservableObject {
         project.textOverlays.first { $0.id == selectedTextID }
     }
 
+    var selectedStickerOverlay: StickerOverlay? {
+        project.stickers.first { $0.id == selectedStickerID }
+    }
+
     private func pushUndo() {
         undoStack.append(project)
         if undoStack.count > 25 { undoStack.removeFirst() }
@@ -136,7 +140,6 @@ final class EditorViewModel: ObservableObject {
         isRebuildingPlayer = false
     }
 
-    // MARK: - Clip Operations
     func addClips(_ newClips: [TrackClip]) {
         pushUndo()
         project.clips.append(contentsOf: newClips)
@@ -230,7 +233,6 @@ final class EditorViewModel: ObservableObject {
         Task { await rebuildPlayer() }
     }
 
-    // MARK: - Audio & Voiceover
     func addAudioClip(title: String, fileName: String, duration: Double, isVoiceover: Bool = false) {
         pushUndo()
         let audio = AudioClip(
@@ -252,8 +254,7 @@ final class EditorViewModel: ObservableObject {
         Task { await rebuildPlayer() }
     }
 
-    // MARK: - Text & Sticker Overlays
-    func addTextOverlay(_ text: String = "VcCut Edit") {
+    func addTextOverlay(_ text: String = "VcCut Pro") {
         pushUndo()
         let overlay = TextOverlay(
             text: text,
