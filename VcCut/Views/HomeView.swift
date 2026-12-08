@@ -30,8 +30,13 @@ struct HomeView: View {
                         .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16))
                 }
             }
-            .navigationDestination(item: $activeProject) { project in
-                EditorView(viewModel: EditorViewModel(project: project, store: store))
+            .navigationDestination(isPresented: Binding(
+                get: { activeProject != nil },
+                set: { if !$0 { activeProject = nil } }
+            )) {
+                if let project = activeProject {
+                    EditorView(viewModel: EditorViewModel(project: project, store: store))
+                }
             }
         }
     }
