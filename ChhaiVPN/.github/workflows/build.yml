@@ -1,0 +1,61 @@
+name: Build ChhaiVPN with Libbox
+
+on:
+  push:
+    branches: [ "main" ]
+  workflow_dispatch:
+
+jobs:
+  build-ipa:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.23'
+
+      - name: Build Libbox.xcframework from Source
+        run: |
+          git clone --depth 1 --branch v1.10.3 https://github.com/SagerNet/sing-box.git /tmp/sing-box
+          cd /tmp/sing-box
+          go install github.com/sagernet/gomobile/cmd/gomobile@v0.1.5
+          go install github.com/sagernet/gomobile/cmd/gobind@v0.1.5
+          export PATH="$PATH:$(go env GOPATH)/bin"
+          gomobile init
+          go run ./cmd/internal/build_libbox -target ios
+          mkdir -p "$GITHUB_WORKSPACE/Frameworks"
+          cp -a Libbox.xcframework "$GITHUB_WORKSPACE/Frameworks/"
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode Project
+        run: xcodegen generate
+
+      - name: Build Unsigned .app
+        run: |
+          set -o pipefail
+          xcodebuild -project ChhaiVPN.xcodeproj \
+            -scheme ChhaiVPN \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            clean build 2>&1 | tee build.log || (grep -E "VPNManager.swift:|note: protocol requires" build.log && exit 1)
+
+      - name: Package into Unsigned .ipa
+        run: |
+          mkdir -p Payload
+          cp -a build/Build/Products/Release-iphoneos/ChhaiVPN.app Payload/
+          zip -ry ChhaiVPN-Libbox-Unsigned.ipa Payload
+
+      - name: Upload IPA Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ChhaiVPN-Libbox-IPA
+          path: ChhaiVPN-Libbox-Unsigned.ipa
