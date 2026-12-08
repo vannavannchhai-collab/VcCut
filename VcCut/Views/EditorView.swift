@@ -7,6 +7,7 @@ struct EditorView: View {
     @Environment(\.dismiss) private var dismiss
     @StateObject var viewModel: EditorViewModel
     @State private var exportResolution: ExportResolution = .p1080
+    @State private var exportFPS: ExportFPS = .fps30
 
     var body: some View {
         ZStack {
@@ -27,7 +28,7 @@ struct EditorView: View {
             viewModel.cleanup()
         }
         .sheet(isPresented: $viewModel.showExportSheet) {
-            ExportView(project: viewModel.project, resolution: exportResolution)
+            ExportView(project: viewModel.project, resolution: exportResolution, fps: exportFPS)
                 .environmentObject(store)
         }
         .sheet(isPresented: $viewModel.showMediaPicker) {
@@ -59,7 +60,7 @@ struct EditorView: View {
     }
 
     private var topBar: some View {
-        HStack {
+        HStack(spacing: 8) {
             Button {
                 viewModel.cleanup()
                 dismiss()
@@ -72,12 +73,23 @@ struct EditorView: View {
             Spacer()
 
             Menu {
-                ForEach(ExportResolution.allCases) { res in
-                    Button(res.rawValue) { exportResolution = res }
+                Section("Resolution") {
+                    ForEach(ExportResolution.allCases) { res in
+                        Button { exportResolution = res } label: {
+                            Label(res.rawValue, systemImage: exportResolution == res ? "checkmark" : "")
+                        }
+                    }
+                }
+                Section("Frame Rate") {
+                    ForEach(ExportFPS.allCases) { f in
+                        Button { exportFPS = f } label: {
+                            Label(f.label, systemImage: exportFPS == f ? "checkmark" : "")
+                        }
+                    }
                 }
             } label: {
                 HStack(spacing: 4) {
-                    Text(exportResolution.rawValue)
+                    Text("\(exportResolution.rawValue) • \(exportFPS.rawValue)")
                     Image(systemName: "chevron.down")
                 }
                 .font(.caption.bold())
@@ -119,7 +131,6 @@ struct EditorView: View {
                     .background(Color.black)
                     .clipShape(RoundedRectangle(cornerRadius: 8))
 
-                // Interactive Text Overlays
                 ForEach(viewModel.project.textOverlays) { overlay in
                     if viewModel.currentTime >= overlay.startTime &&
                         viewModel.currentTime <= overlay.startTime + overlay.duration {
@@ -156,19 +167,34 @@ struct EditorView: View {
                     }
                 }
 
-                // Interactive Sticker Overlays
                 ForEach(viewModel.project.stickers) { sticker in
                     if viewModel.currentTime >= sticker.startTime &&
                         viewModel.currentTime <= sticker.startTime + sticker.duration {
                         Text(sticker.symbol)
                             .font(.system(size: 42 * sticker.scale))
+                            .overlay(
+                                Circle()
+                                    .stroke(viewModel.selectedStickerID == sticker.id ? Color(hex: "#00F0FF") : .clear, lineWidth: 1.5)
+                            )
                             .position(x: sticker.positionX * fitW, y: sticker.positionY * fitH)
+                            .onTapGesture {
+                                viewModel.selectedStickerID = sticker.id
+                                viewModel.activeToolTab = .stickers
+                            }
                             .gesture(
                                 DragGesture()
                                     .onChanged { val in
                                         var updated = sticker
                                         updated.positionX = min(0.95, max(0.05, val.location.x / fitW))
                                         updated.positionY = min(0.95, max(0.05, val.location.y / fitH))
+                                        viewModel.updateSticker(updated)
+                                    }
+                            )
+                            .simultaneousGesture(
+                                MagnificationGesture()
+                                    .onChanged { scale in
+                                        var updated = sticker
+                                        updated.scale = min(2.5, max(0.5, scale))
                                         viewModel.updateSticker(updated)
                                     }
                             )
