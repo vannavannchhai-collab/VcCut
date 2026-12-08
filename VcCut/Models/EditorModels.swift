@@ -37,6 +37,14 @@ enum CanvasBackgroundStyle: String, CaseIterable, Codable, Identifiable, Hashabl
     var id: String { rawValue }
 }
 
+enum CanvasFrameStyle: String, CaseIterable, Codable, Identifiable, Hashable {
+    case none = "None"
+    case cinema = "Cinema"
+    case polaroid = "Border"
+
+    var id: String { rawValue }
+}
+
 enum FilterPreset: String, CaseIterable, Codable, Identifiable, Hashable {
     case none = "Original"
     case vivid = "Vivid"
@@ -45,6 +53,11 @@ enum FilterPreset: String, CaseIterable, Codable, Identifiable, Hashable {
     case warm = "Warm"
     case cool = "Cool"
     case vintage = "Vintage"
+    case chrome = "Chrome"
+    case fade = "Fade"
+    case instant = "Instant"
+    case mono = "Mono"
+    case tonal = "Tonal"
 
     var id: String { rawValue }
 
@@ -57,6 +70,11 @@ enum FilterPreset: String, CaseIterable, Codable, Identifiable, Hashable {
         case .warm: return "CIPhotoEffectTransfer"
         case .cool: return "CIPhotoEffectProcess"
         case .vintage: return "CISepiaTone"
+        case .chrome: return "CIPhotoEffectChrome"
+        case .fade: return "CIPhotoEffectFade"
+        case .instant: return "CIPhotoEffectInstant"
+        case .mono: return "CIPhotoEffectMono"
+        case .tonal: return "CIPhotoEffectTonal"
         }
     }
 }
@@ -68,6 +86,31 @@ enum VideoEffectPreset: String, CaseIterable, Codable, Identifiable, Hashable {
     case pixelate = "Pixel"
     case comic = "Comic"
     case halftone = "Halftone"
+    case crystal = "Crystal"
+    case edges = "Neon"
+    case thermal = "Thermal"
+    case kaleidoscope = "Kaleido"
+    case motionBlur = "Motion"
+    case twirl = "Twirl"
+    case vhs = "VHS"
+    case invert = "Invert"
+    case pointillize = "Dots"
+    case spotlight = "Spot"
+    case glowVignette = "Glow"
+    case sepia = "Sepia"
+    case xray = "X-Ray"
+    case bump = "Fisheye"
+    case kaleido12 = "Kaleido12"
+    case rgbSplit = "RGB Split"
+
+    var id: String { rawValue }
+}
+
+enum MotionFXPreset: String, CaseIterable, Codable, Identifiable, Hashable {
+    case none = "None"
+    case pulseBeat = "Beat Zoom"
+    case shake = "Shake"
+    case flashBeat = "Strobe"
 
     var id: String { rawValue }
 }
@@ -77,6 +120,8 @@ enum TransitionType: String, CaseIterable, Codable, Identifiable, Hashable {
     case dissolve = "Dissolve"
     case flash = "Flash"
     case zoom = "Zoom"
+    case slideLeft = "Slide"
+    case blurFade = "Blur"
 
     var id: String { rawValue }
 }
@@ -107,6 +152,7 @@ enum EditorToolTab: String, CaseIterable, Identifiable {
     case filters = "Filters"
     case adjust = "Adjust"
     case canvas = "Canvas"
+    case draw = "Draw"
     case stickers = "Stickers"
 
     var id: String { rawValue }
@@ -120,6 +166,7 @@ enum EditorToolTab: String, CaseIterable, Identifiable {
         case .filters: return "camera.filters"
         case .adjust: return "slider.horizontal.3"
         case .canvas: return "aspectratio"
+        case .draw: return "pencil.tip.crop.circle"
         case .stickers: return "face.smiling"
         }
     }
@@ -151,8 +198,11 @@ struct TrackClip: Identifiable, Codable, Hashable {
     var isFlippedHorizontal: Bool = false
     var opacity: Double = 1.0
     var removeBackground: Bool = false
+    var chromaKeyGreen: Bool = false
     var filter: FilterPreset = .none
+    var customFilterRecipe: FilterRecipe? = nil
     var effect: VideoEffectPreset = .none
+    var motionFX: MotionFXPreset = .none
     var adjustment: ColorAdjustment = ColorAdjustment()
     var transitionOut: TransitionType = .none
     var transitionDuration: Double = 0.5
@@ -202,10 +252,12 @@ struct VideoProject: Identifiable, Codable, Hashable {
     var updatedAt: Date = Date()
     var aspectRatio: AspectRatioPreset = .portrait9x16
     var backgroundStyle: CanvasBackgroundStyle = .black
+    var frameStyle: CanvasFrameStyle = .none
     var clips: [TrackClip] = []
     var audioClips: [AudioClip] = []
     var textOverlays: [TextOverlay] = []
     var stickers: [StickerOverlay] = []
+    var drawings: [DrawingStroke] = []
 
     var totalDuration: Double {
         clips.reduce(0) { $0 + $1.effectiveDuration }
@@ -222,4 +274,18 @@ extension Color {
         let b = Double(int & 0xFF) / 255.0
         self.init(red: r, green: g, blue: b)
     }
+}
+
+struct NormalizedPoint: Codable, Hashable {
+    var x: Double
+    var y: Double
+}
+
+struct DrawingStroke: Identifiable, Codable, Hashable {
+    var id: UUID = UUID()
+    var points: [NormalizedPoint]
+    var colorHex: String = "#00F0FF"
+    var lineWidth: Double = 6.0
+    var startTime: Double
+    var duration: Double = 4.0
 }
