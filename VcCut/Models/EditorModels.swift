@@ -61,20 +61,22 @@ enum FilterPreset: String, CaseIterable, Codable, Identifiable, Hashable {
     }
 }
 
+enum VideoEffectPreset: String, CaseIterable, Codable, Identifiable, Hashable {
+    case none = "None"
+    case bloom = "Dreamy"
+    case zoomBlur = "Zoom Blur"
+    case pixelate = "Pixel"
+    case comic = "Comic"
+    case halftone = "Halftone"
+
+    var id: String { rawValue }
+}
+
 enum TransitionType: String, CaseIterable, Codable, Identifiable, Hashable {
     case none = "None"
     case dissolve = "Dissolve"
     case flash = "Flash"
     case zoom = "Zoom"
-
-    var id: String { rawValue }
-}
-
-enum OverlayAnimation: String, CaseIterable, Codable, Identifiable, Hashable {
-    case none = "None"
-    case fade = "Fade"
-    case pop = "Pop"
-    case slideUp = "Slide"
 
     var id: String { rawValue }
 }
@@ -101,6 +103,7 @@ enum EditorToolTab: String, CaseIterable, Identifiable {
     case edit = "Edit"
     case audio = "Audio"
     case text = "Text"
+    case effects = "Effects"
     case filters = "Filters"
     case adjust = "Adjust"
     case canvas = "Canvas"
@@ -113,6 +116,7 @@ enum EditorToolTab: String, CaseIterable, Identifiable {
         case .edit: return "scissors"
         case .audio: return "music.note"
         case .text: return "textformat"
+        case .effects: return "sparkles"
         case .filters: return "camera.filters"
         case .adjust: return "slider.horizontal.3"
         case .canvas: return "aspectratio"
@@ -122,11 +126,11 @@ enum EditorToolTab: String, CaseIterable, Identifiable {
 }
 
 struct ColorAdjustment: Codable, Hashable {
-    var brightness: Double = 0.0   // -0.4 to 0.4
-    var contrast: Double = 1.0     // 0.5 to 1.6
-    var saturation: Double = 1.0   // 0.0 to 2.0
-    var exposure: Double = 0.0     // -1.5 to 1.5
-    var vignette: Double = 0.0     // 0.0 to 2.0
+    var brightness: Double = 0.0
+    var contrast: Double = 1.0
+    var saturation: Double = 1.0
+    var exposure: Double = 0.0
+    var vignette: Double = 0.0
 }
 
 struct TrackClip: Identifiable, Codable, Hashable {
@@ -144,6 +148,7 @@ struct TrackClip: Identifiable, Codable, Hashable {
     var rotationDegrees: Int = 0
     var isFlippedHorizontal: Bool = false
     var filter: FilterPreset = .none
+    var effect: VideoEffectPreset = .none
     var adjustment: ColorAdjustment = ColorAdjustment()
     var transitionOut: TransitionType = .none
     var transitionDuration: Double = 0.5
@@ -174,7 +179,6 @@ struct TextOverlay: Identifiable, Codable, Hashable {
     var fontStyle: TextFontStyle = .modern
     var colorHex: String = "#FFFFFF"
     var backgroundHex: String? = "#000000"
-    var animation: OverlayAnimation = .fade
 }
 
 struct StickerOverlay: Identifiable, Codable, Hashable {
