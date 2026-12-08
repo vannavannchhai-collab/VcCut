@@ -75,13 +75,13 @@ enum EditorToolTab: String, CaseIterable, Identifiable {
     }
 }
 
-struct ColorAdjustment: Codable, Equatable {
+struct ColorAdjustment: Codable, Hashable {
     var brightness: Double = 0.0   // -0.5 to 0.5
     var contrast: Double = 1.0     // 0.5 to 1.5
     var saturation: Double = 1.0   // 0.0 to 2.0
 }
 
-struct TrackClip: Identifiable, Codable, Equatable {
+struct TrackClip: Identifiable, Codable, Hashable {
     var id: UUID = UUID()
     var mediaFileName: String
     var isPhoto: Bool = false
@@ -99,7 +99,7 @@ struct TrackClip: Identifiable, Codable, Equatable {
     }
 }
 
-struct AudioClip: Identifiable, Codable, Equatable {
+struct AudioClip: Identifiable, Codable, Hashable {
     var id: UUID = UUID()
     var title: String
     var fileName: String
@@ -108,7 +108,7 @@ struct AudioClip: Identifiable, Codable, Equatable {
     var volume: Float = 0.8
 }
 
-struct TextOverlay: Identifiable, Codable, Equatable {
+struct TextOverlay: Identifiable, Codable, Hashable {
     var id: UUID = UUID()
     var text: String
     var startTime: Double
@@ -120,7 +120,7 @@ struct TextOverlay: Identifiable, Codable, Equatable {
     var backgroundHex: String? = "#000000"
 }
 
-struct StickerOverlay: Identifiable, Codable, Equatable {
+struct StickerOverlay: Identifiable, Codable, Hashable {
     var id: UUID = UUID()
     var symbol: String
     var startTime: Double
@@ -130,7 +130,7 @@ struct StickerOverlay: Identifiable, Codable, Equatable {
     var scale: Double = 1.0
 }
 
-struct VideoProject: Identifiable, Codable, Equatable {
+struct VideoProject: Identifiable, Codable, Hashable {
     var id: UUID = UUID()
     var name: String
     var createdAt: Date = Date()
