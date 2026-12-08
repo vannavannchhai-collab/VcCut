@@ -1,6 +1,5 @@
 import SwiftUI
 import AVKit
-import UniformTypeIdentifiers
 
 struct EditorView: View {
     @EnvironmentObject var store: ProjectStore
@@ -8,19 +7,24 @@ struct EditorView: View {
     @StateObject var viewModel: EditorViewModel
     @State private var exportResolution: ExportResolution = .p1080
     @State private var exportFPS: ExportFPS = .fps30
+    @State private var activeStrokePoints: [NormalizedPoint] = []
 
     var body: some View {
         ZStack {
             Color(hex: "#0A0A0F").ignoresSafeArea()
 
             VStack(spacing: 0) {
-                topBar
+                if !viewModel.isFullscreenPreview {
+                    topBar
+                }
                 previewCanvas
                 playbackControls
-                TimelineView(viewModel: viewModel)
-                    .frame(height: 185)
-                ToolPanels(viewModel: viewModel)
-                bottomTabBar
+                if !viewModel.isFullscreenPreview {
+                    TimelineView(viewModel: viewModel)
+                        .frame(height: 185)
+                    ToolPanels(viewModel: viewModel)
+                    bottomTabBar
+                }
             }
 
             if viewModel.isGeneratingCaptions {
@@ -52,18 +56,6 @@ struct EditorView: View {
             }
             .environmentObject(store)
         }
-
-    }
-
-    private func importAudioFile(_ url: URL) async {
-        let accessing = url.startAccessingSecurityScopedResource()
-        defer { if accessing { url.stopAccessingSecurityScopedResource() } }
-        let fileName = "\(UUID().uuidString)_\(url.lastPathComponent)"
-        let dest = store.mediaURL(for: fileName)
-        try? FileManager.default.copyItem(at: url, to: dest)
-        let asset = AVURLAsset(url: dest)
-        let dur = (try? await asset.load(.duration).seconds) ?? 10.0
-        viewModel.addAudioClip(title: url.deletingPathExtension().lastPathComponent, fileName: fileName, duration: dur)
     }
 
     private var topBar: some View {
@@ -208,6 +200,51 @@ struct EditorView: View {
                     }
                 }
             }
+                // Freehand Drawings Layer
+                ForEach(viewModel.project.drawings) { stroke in
+                    if viewModel.currentTime >= stroke.startTime &&
+                        viewModel.currentTime <= stroke.startTime + stroke.duration {
+                        Path { path in
+                            guard let first = stroke.points.first else { return }
+                            path.move(to: CGPoint(x: first.x * fitW, y: first.y * fitH))
+                            for pt in stroke.points.dropFirst() {
+                                path.addLine(to: CGPoint(x: pt.x * fitW, y: pt.y * fitH))
+                            }
+                        }
+                        .stroke(Color(hex: stroke.colorHex), style: StrokeStyle(lineWidth: stroke.lineWidth * 0.5, lineCap: .round, lineJoin: .round))
+                        .allowsHitTesting(false)
+                    }
+                }
+
+                if !activeStrokePoints.isEmpty {
+                    Path { path in
+                        guard let first = activeStrokePoints.first else { return }
+                        path.move(to: CGPoint(x: first.x * fitW, y: first.y * fitH))
+                        for pt in activeStrokePoints.dropFirst() {
+                            path.addLine(to: CGPoint(x: pt.x * fitW, y: pt.y * fitH))
+                        }
+                    }
+                    .stroke(Color(hex: viewModel.activeBrushColorHex), style: StrokeStyle(lineWidth: viewModel.activeBrushWidth * 0.5, lineCap: .round, lineJoin: .round))
+                    .allowsHitTesting(false)
+                }
+
+                if viewModel.activeToolTab == .draw {
+                    Color.clear
+                        .contentShape(Rectangle())
+                        .gesture(
+                            DragGesture(minimumDistance: 1)
+                                .onChanged { val in
+                                    let nx = min(1.0, max(0.0, val.location.x / fitW))
+                                    let ny = min(1.0, max(0.0, val.location.y / fitH))
+                                    activeStrokePoints.append(NormalizedPoint(x: nx, y: ny))
+                                }
+                                .onEnded { _ in
+                                    viewModel.addDrawingStroke(activeStrokePoints)
+                                    activeStrokePoints = []
+                                }
+                        )
+                }
+            }
             .frame(width: fitW, height: fitH)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
@@ -232,7 +269,7 @@ struct EditorView: View {
 
             Spacer()
 
-            HStack(spacing: 16) {
+            HStack(spacing: 14) {
                 Button { viewModel.undo() } label: {
                     Image(systemName: "arrow.uturn.backward")
                         .foregroundColor(viewModel.canUndo ? .white : .gray.opacity(0.4))
@@ -244,6 +281,15 @@ struct EditorView: View {
                         .foregroundColor(viewModel.canRedo ? .white : .gray.opacity(0.4))
                 }
                 .disabled(!viewModel.canRedo)
+
+                Button {
+                    withAnimation(.easeInOut(duration: 0.2)) {
+                        viewModel.isFullscreenPreview.toggle()
+                    }
+                } label: {
+                    Image(systemName: viewModel.isFullscreenPreview ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
+                        .foregroundColor(.white)
+                }
             }
         }
         .padding(.horizontal, 18)
