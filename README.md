@@ -1,19 +1,13 @@
-# VcCut — CapCut Clone for iOS
+# VcCut — CapCut Clone Pro for iOS
 
-**VcCut** is a full-featured mobile video editor built with **SwiftUI**, **AVFoundation**, **CoreImage**, and **PhotosUI**, structured for automated `.ipa` builds via **GitHub Actions**.
+**VcCut** is a complete mobile video editor built with **SwiftUI**, **AVFoundation**, **CoreImage**, **AVFAudio**, and **PhotosUI**, ready for automated `.ipa` builds on **GitHub Actions**.
 
 ## Features
-- **Multi-Track Timeline**: Video filmstrip track, Audio track, and Text Overlay track with pinch-to-zoom, playhead scrubbing, and clip selection.
-- **Core Editing Tools**: Split at playhead, Trim start/end, Delete, Duplicate, Reorder, and Undo/Redo stack.
-- **Speed & Audio**: Playback speed (`0.2x` to `4.0x`), per-clip volume control, mute, and background music/voiceover import.
-- **Filters & Color Adjustments**: CoreImage presets (Vivid, Cinematic, B&W, Warm, Cool, Vintage) + Brightness, Contrast, and Saturation sliders.
-- **Text & Stickers**: Draggable, scalable text overlays with custom colors, fonts, and background pills.
-- **Canvas & Aspect Ratios**: `9:16` (TikTok/Reels), `16:9` (YouTube), `1:1` (Instagram), `4:5`, and `Original`.
-- **Export Engine**: Real `AVMutableComposition` + `AVAssetExportSession` rendering to `720p`, `1080p`, or `4K` MP4 with Photo Library saving and iOS Share Sheet.
-
-## How to Build the `.ipa` on GitHub Actions
-1. Create a new repository on GitHub and push all files in this folder (`git init && git add . && git commit -m "Initial VcCut" && git push`).
-2. Go to the **Actions** tab in your GitHub repository.
-3. Click **Build VcCut IPA** (it runs automatically on push to `main`/`master`, or you can click **Run workflow**).
-4. Once finished, download **VcCut-iOS-IPA** (`VcCut.ipa`) from the **Artifacts** section.
-5. Install on your iPhone using **AltStore**, **Sideloadly**, **SideStore**, or **TrollStore**.
+- **Multi-Track Timeline**: Video filmstrip track with transition badges, Audio/Voiceover track, and Text Overlay track with pinch-to-zoom and playhead scrubbing.
+- **Clip Editing**: Split at playhead, Trim Start/End, Reorder Left/Right, Duplicate, Delete, Rotate (`90°`), Mirror Flip, Speed (`0.25x–4.0x`), Mute, and Undo/Redo.
+- **Transitions**: None, Cross Dissolve, Flash White, Zoom Fade between clips.
+- **Filters & Color Grading**: Presets (Vivid, Cinematic, B&W, Warm, Cool, Vintage) + Brightness, Contrast, Saturation, Exposure, and Vignette sliders.
+- **Audio & Voiceover**: Per-clip volume, Fade In/Out, Music/Audio file import (`.mp3`, `.m4a`, `.wav`), and built-in **Voiceover Recorder**.
+- **Text & Stickers Studio**: Custom font styles, colors, background pills, duration control, In-Animations (Fade, Pop, Slide), and drag-to-position on canvas.
+- **Canvas & Background**: `9:16`, `16:9`, `1:1`, `4:5` aspect ratios with Black, White, or **Blurred Video Background**.
+- **Export Engine**: `720p`, `1080p`, `4K` MP4 export with live progress, Save to Photos, and iOS Share Sheet.
