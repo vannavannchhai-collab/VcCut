@@ -17,7 +17,6 @@ enum AutoCaptionService {
             throw NSError(domain: "VcCut", code: -21, userInfo: [NSLocalizedDescriptionKey: "Speech recognizer unavailable"])
         }
 
-        // Extract audio to m4a for recognition
         let audioURL = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).m4a")
         let asset = AVURLAsset(url: videoURL)
         if let export = AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetAppleM4A) {
