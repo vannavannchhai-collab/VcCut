@@ -31,11 +31,7 @@ final class EditorViewModel: ObservableObject {
         Task { await rebuildPlayer() }
     }
 
-    deinit {
-        if let obs = timeObserver {
-            player.removeTimeObserver(obs)
-        }
-    }
+
 
     var canUndo: Bool { !undoStack.isEmpty }
     var canRedo: Bool { !redoStack.isEmpty }
@@ -73,12 +69,15 @@ final class EditorViewModel: ObservableObject {
     private func setupTimeObserver() {
         let interval = CMTime(seconds: 0.03, preferredTimescale: 600)
         timeObserver = player.addPeriodicTimeObserver(forInterval: interval, queue: .main) { [weak self] time in
-            guard let self else { return }
-            self.currentTime = time.seconds
-            if self.currentTime >= max(0.1, self.project.totalDuration - 0.05) && self.isPlaying {
-                self.player.pause()
-                self.isPlaying = false
-                self.seek(to: 0)
+            let sec = time.seconds
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.currentTime = sec
+                if self.currentTime >= max(0.1, self.project.totalDuration - 0.05) && self.isPlaying {
+                    self.player.pause()
+                    self.isPlaying = false
+                    self.seek(to: 0)
+                }
             }
         }
     }
