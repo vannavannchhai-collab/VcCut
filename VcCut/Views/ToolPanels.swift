@@ -18,6 +18,7 @@ struct ToolPanels: View {
             case .filters: filtersPanel
             case .adjust: adjustPanel
             case .canvas: canvasPanel
+            case .draw: drawPanel
             case .stickers: stickersPanel
             }
         }
@@ -79,6 +80,7 @@ struct ToolPanels: View {
     private var editPanel: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 16) {
+                toolButton("Magic Mix", icon: "dice.fill") { viewModel.applyMagicMix() }
                 toolButton("Split", icon: "scissors") { viewModel.splitSelectedClipAtPlayhead() }
                 toolButton("Freeze", icon: "snowflake") {
                     Task { await viewModel.freezeSelectedClipAtPlayhead() }
@@ -86,6 +88,9 @@ struct ToolPanels: View {
                 if let clip = viewModel.selectedClip {
                     toolButton(clip.removeBackground ? "BG On" : "Cutout", icon: "person.crop.rectangle") {
                         viewModel.updateSelectedClip { $0.removeBackground.toggle() }
+                    }
+                    toolButton(clip.chromaKeyGreen ? "Key On" : "GreenKey", icon: "eyedropper") {
+                        viewModel.updateSelectedClip { $0.chromaKeyGreen.toggle() }
                     }
                 }
                 toolButton("Duplicate", icon: "plus.square.on.square") { viewModel.duplicateSelectedClip() }
@@ -100,6 +105,15 @@ struct ToolPanels: View {
                 toolButton("Delete", icon: "trash") { viewModel.deleteSelectedClip() }
 
                 if let clip = viewModel.selectedClip {
+                    Menu {
+                        Button("Slow-Mo (0.5x)") { viewModel.updateSelectedClip { $0.speed = 0.5 } }
+                        Button("Normal (1.0x)") { viewModel.updateSelectedClip { $0.speed = 1.0 } }
+                        Button("Fast (1.5x)") { viewModel.updateSelectedClip { $0.speed = 1.5 } }
+                        Button("Hyper (3.0x)") { viewModel.updateSelectedClip { $0.speed = 3.0 } }
+                    } label: {
+                        toolBadge("Speed \(String(format: "%.1fx", clip.speed))", icon: "speedometer")
+                    }
+
                     VStack(spacing: 4) {
                         Text("Trim In \(String(format: "%.1fs", clip.trimStart))")
                             .font(.caption2)
@@ -131,20 +145,6 @@ struct ToolPanels: View {
                                 }
                             ),
                             in: 0.3...max(0.5, clip.sourceDuration)
-                        )
-                        .frame(width: 100)
-                    }
-                    VStack(spacing: 4) {
-                        Text("Speed \(String(format: "%.2fx", clip.speed))")
-                            .font(.caption2)
-                            .foregroundColor(.white)
-                        Slider(
-                            value: Binding(
-                                get: { clip.speed },
-                                set: { val in viewModel.updateSelectedClip { $0.speed = val } }
-                            ),
-                            in: 0.25...4.0,
-                            step: 0.25
                         )
                         .frame(width: 100)
                     }
@@ -203,6 +203,16 @@ struct ToolPanels: View {
                         }
                         audioVideoItem = nil
                     }
+                }
+
+                Menu {
+                    ForEach(SoundFXType.allCases) { sfx in
+                        Button(sfx.rawValue) {
+                            viewModel.addBuiltInSFX(sfx)
+                        }
+                    }
+                } label: {
+                    toolBadge("SFX", icon: "speaker.wave.3.fill")
                 }
 
                 Button {
@@ -289,7 +299,7 @@ struct ToolPanels: View {
                         }
                     ))
                     .textFieldStyle(.roundedBorder)
-                    .frame(maxWidth: 150)
+                    .frame(maxWidth: 130)
 
                     Menu {
                         ForEach(TextFontStyle.allCases) { style in
@@ -307,17 +317,35 @@ struct ToolPanels: View {
                             .cornerRadius(6)
                     }
 
-                    ForEach(["#FFFFFF", "#00F0FF", "#FFEAA7", "#FF7675"], id: \.self) { hex in
-                        Circle()
-                            .fill(Color(hex: hex))
-                            .frame(width: 20, height: 20)
-                            .overlay(Circle().stroke(.white, lineWidth: selected.colorHex == hex ? 2 : 0))
-                            .onTapGesture {
-                                var updated = selected
-                                updated.colorHex = hex
-                                viewModel.updateTextOverlay(updated)
-                            }
+                    Button {
+                        var updated = selected
+                        updated.backgroundHex = (selected.backgroundHex == nil) ? "#000000" : nil
+                        viewModel.updateTextOverlay(updated)
+                    } label: {
+                        Text(selected.backgroundHex == nil ? "No BG" : "BG")
+                            .font(.caption2.bold())
+                            .padding(6)
+                            .background(selected.backgroundHex == nil ? Color(hex: "#252535") : Color(hex: "#00F0FF"))
+                            .foregroundColor(selected.backgroundHex == nil ? .white : .black)
+                            .cornerRadius(6)
                     }
+
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 6) {
+                            ForEach(["#FFFFFF", "#00F0FF", "#FFEAA7", "#FF7675", "#55EFC4", "#A29BFE", "#FD79A8", "#000000"], id: \.self) { hex in
+                                Circle()
+                                    .fill(Color(hex: hex))
+                                    .frame(width: 18, height: 18)
+                                    .overlay(Circle().stroke(.white, lineWidth: selected.colorHex == hex ? 2 : 0))
+                                    .onTapGesture {
+                                        var updated = selected
+                                        updated.colorHex = hex
+                                        viewModel.updateTextOverlay(updated)
+                                    }
+                            }
+                        }
+                    }
+                    .frame(maxWidth: 100)
 
                     Button(role: .destructive) {
                         viewModel.deleteTextOverlay(selected.id)
@@ -356,7 +384,7 @@ struct ToolPanels: View {
                 }
                 .padding(.horizontal, 12)
             } else {
-                HStack(spacing: 24) {
+                HStack(spacing: 16) {
                     Button {
                         viewModel.addTextOverlay("VcCut Pro")
                     } label: {
@@ -365,10 +393,22 @@ struct ToolPanels: View {
                             .foregroundColor(Color(hex: "#00F0FF"))
                     }
 
+                    Menu {
+                        ForEach(PresetCatalog.textTemplates) { tmpl in
+                            Button(tmpl.title) {
+                                viewModel.addTextOverlay(tmpl.sampleText, fontStyle: tmpl.fontStyle, colorHex: tmpl.colorHex, bgHex: tmpl.backgroundHex)
+                            }
+                        }
+                    } label: {
+                        Label("Templates", systemImage: "text.badge.star")
+                            .font(.subheadline.bold())
+                            .foregroundColor(Color(hex: "#FFEAA7"))
+                    }
+
                     Button {
                         Task { await viewModel.generateAutoCaptionsForSelectedClip() }
                     } label: {
-                        Label("Auto Captions", systemImage: "captions.bubble.fill")
+                        Label("Auto Cap", systemImage: "captions.bubble.fill")
                             .font(.subheadline.bold())
                             .foregroundColor(Color(hex: "#55EFC4"))
                     }
@@ -378,51 +418,77 @@ struct ToolPanels: View {
     }
 
     private var effectsPanel: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 12) {
-                ForEach(VideoEffectPreset.allCases) { fx in
-                    let isSelected = viewModel.selectedClip?.effect == fx
+        VStack(spacing: 6) {
+            HStack(spacing: 8) {
+                Text("Motion:")
+                    .font(.caption2.bold())
+                    .foregroundColor(.gray)
+                ForEach(MotionFXPreset.allCases) { mfx in
+                    let active = viewModel.selectedClip?.motionFX == mfx
                     Button {
-                        viewModel.updateSelectedClip { $0.effect = fx }
+                        viewModel.updateSelectedClip { $0.motionFX = mfx }
                     } label: {
-                        VStack(spacing: 4) {
-                            RoundedRectangle(cornerRadius: 8)
-                                .fill(isSelected ? Color(hex: "#A29BFE") : Color(hex: "#252535"))
-                                .frame(width: 56, height: 52)
-                                .overlay(
-                                    Image(systemName: fx == .none ? "nosign" : "sparkles")
-                                        .foregroundColor(isSelected ? .black : .white)
-                                )
-                            Text(fx.rawValue)
-                                .font(.caption2)
-                                .foregroundColor(.white)
-                        }
+                        Text(mfx.rawValue)
+                            .font(.caption2.bold())
+                            .foregroundColor(active ? .black : .white)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 4)
+                            .background(active ? Color(hex: "#00F0FF") : Color(hex: "#252535"))
+                            .clipShape(Capsule())
                     }
                 }
             }
-            .padding(.horizontal, 16)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 12) {
+                    ForEach(VideoEffectPreset.allCases) { fx in
+                        let isSelected = viewModel.selectedClip?.effect == fx
+                        Button {
+                            viewModel.updateSelectedClip { $0.effect = fx }
+                        } label: {
+                            VStack(spacing: 4) {
+                                RoundedRectangle(cornerRadius: 8)
+                                    .fill(isSelected ? Color(hex: "#A29BFE") : Color(hex: "#252535"))
+                                    .frame(width: 52, height: 42)
+                                    .overlay(
+                                        Image(systemName: fx == .none ? "nosign" : "sparkles")
+                                            .foregroundColor(isSelected ? .black : .white)
+                                    )
+                                Text(fx.rawValue)
+                                    .font(.caption2)
+                                    .foregroundColor(.white)
+                            }
+                        }
+                    }
+                }
+                .padding(.horizontal, 16)
+            }
         }
     }
 
     private var filtersPanel: some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 12) {
-                ForEach(FilterPreset.allCases) { preset in
-                    let isSelected = viewModel.selectedClip?.filter == preset
+            LazyHStack(spacing: 10) {
+                ForEach(PresetCatalog.filters) { recipe in
+                    let isSelected = viewModel.selectedClip?.customFilterRecipe?.name == recipe.name
                     Button {
-                        viewModel.updateSelectedClip { $0.filter = preset }
+                        viewModel.updateSelectedClip {
+                            $0.customFilterRecipe = (recipe.name == "Original") ? nil : recipe
+                            $0.filter = .none
+                        }
                     } label: {
                         VStack(spacing: 4) {
                             RoundedRectangle(cornerRadius: 8)
                                 .fill(isSelected ? Color(hex: "#00F0FF") : Color(hex: "#252535"))
-                                .frame(width: 52, height: 52)
+                                .frame(width: 56, height: 50)
                                 .overlay(
-                                    Text(String(preset.rawValue.prefix(3)))
-                                        .font(.caption.bold())
+                                    Text(String(recipe.name.prefix(4)))
+                                        .font(.caption2.bold())
                                         .foregroundColor(isSelected ? .black : .white)
                                 )
-                            Text(preset.rawValue)
-                                .font(.caption2)
+                            Text(recipe.name)
+                                .font(.system(size: 10))
+                                .lineLimit(1)
+                                .frame(width: 60)
                                 .foregroundColor(.white)
                         }
                     }
@@ -470,6 +536,10 @@ struct ToolPanels: View {
                         get: { clip.adjustment.vignette },
                         set: { v in viewModel.updateSelectedClip { $0.adjustment.vignette = v } }
                     ), range: 0.0...2.0)
+
+                    toolButton("Reset", icon: "arrow.counterclockwise") {
+                        viewModel.updateSelectedClip { $0.adjustment = ColorAdjustment() }
+                    }
                 }
             }
             .padding(.horizontal, 16)
@@ -487,7 +557,7 @@ struct ToolPanels: View {
     }
 
     private var canvasPanel: some View {
-        VStack(spacing: 10) {
+        VStack(spacing: 8) {
             HStack(spacing: 10) {
                 ForEach(AspectRatioPreset.allCases) { preset in
                     let active = viewModel.project.aspectRatio == preset
@@ -498,17 +568,14 @@ struct ToolPanels: View {
                             .font(.caption.bold())
                             .foregroundColor(active ? .black : .white)
                             .padding(.horizontal, 12)
-                            .padding(.vertical, 7)
+                            .padding(.vertical, 6)
                             .background(active ? Color(hex: "#00F0FF") : Color(hex: "#252535"))
                             .clipShape(RoundedRectangle(cornerRadius: 8))
                     }
                 }
             }
 
-            HStack(spacing: 10) {
-                Text("BG:")
-                    .font(.caption2)
-                    .foregroundColor(.gray)
+            HStack(spacing: 8) {
                 ForEach(CanvasBackgroundStyle.allCases) { bg in
                     let active = viewModel.project.backgroundStyle == bg
                     Button {
@@ -518,8 +585,23 @@ struct ToolPanels: View {
                             .font(.caption2.bold())
                             .foregroundColor(active ? .black : .white)
                             .padding(.horizontal, 10)
-                            .padding(.vertical, 5)
+                            .padding(.vertical, 4)
                             .background(active ? Color(hex: "#A29BFE") : Color(hex: "#252535"))
+                            .clipShape(Capsule())
+                    }
+                }
+                Divider().frame(height: 16)
+                ForEach(CanvasFrameStyle.allCases) { fr in
+                    let active = viewModel.project.frameStyle == fr
+                    Button {
+                        viewModel.setFrameStyle(fr)
+                    } label: {
+                        Text(fr.rawValue)
+                            .font(.caption2.bold())
+                            .foregroundColor(active ? .black : .white)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 4)
+                            .background(active ? Color(hex: "#FFEAA7") : Color(hex: "#252535"))
                             .clipShape(Capsule())
                     }
                 }
@@ -527,11 +609,47 @@ struct ToolPanels: View {
         }
     }
 
+    private var drawPanel: some View {
+        VStack(spacing: 10) {
+            HStack(spacing: 10) {
+                ForEach(["#00F0FF", "#FF3B30", "#FFEAA7", "#55EFC4", "#A29BFE", "#FFFFFF"], id: \.self) { hex in
+                    Circle()
+                        .fill(Color(hex: hex))
+                        .frame(width: 24, height: 24)
+                        .overlay(Circle().stroke(.white, lineWidth: viewModel.activeBrushColorHex == hex ? 2.5 : 0))
+                        .onTapGesture { viewModel.activeBrushColorHex = hex }
+                }
+                Spacer()
+                Button("Undo") { viewModel.undoLastDrawing() }
+                    .font(.caption.bold())
+                    .foregroundColor(.white)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(Color(hex: "#252535"))
+                    .clipShape(Capsule())
+                Button("Clear", role: .destructive) { viewModel.clearDrawings() }
+                    .font(.caption.bold())
+            }
+            .padding(.horizontal, 16)
+
+            HStack {
+                Text("Brush Size: \(Int(viewModel.activeBrushWidth))")
+                    .font(.caption2)
+                    .foregroundColor(.gray)
+                Slider(value: $viewModel.activeBrushWidth, in: 2...24)
+                Text("Draw directly on video!")
+                    .font(.caption2)
+                    .foregroundColor(Color(hex: "#00F0FF"))
+            }
+            .padding(.horizontal, 16)
+        }
+    }
+
     private var stickersPanel: some View {
         VStack(spacing: 6) {
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 14) {
-                    ForEach(["🔥", "✨", "🎬", "❤️", "🚀", "💥", "🎵", "⭐️", "😂", "👑"], id: \.self) { emoji in
+                LazyHStack(spacing: 12) {
+                    ForEach(Array(PresetCatalog.stickers.enumerated()), id: \.offset) { _, emoji in
                         Button {
                             viewModel.addSticker(emoji)
                         } label: {
@@ -561,16 +679,20 @@ struct ToolPanels: View {
 
     private func toolButton(_ title: String, icon: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            VStack(spacing: 6) {
-                Image(systemName: icon)
-                    .font(.system(size: 18))
-                    .frame(width: 40, height: 40)
-                    .background(Color(hex: "#252535"))
-                    .clipShape(RoundedRectangle(cornerRadius: 10))
-                Text(title)
-                    .font(.caption2)
-            }
-            .foregroundColor(.white)
+            toolBadge(title, icon: icon)
         }
+    }
+
+    private func toolBadge(_ title: String, icon: String) -> some View {
+        VStack(spacing: 6) {
+            Image(systemName: icon)
+                .font(.system(size: 18))
+                .frame(width: 40, height: 40)
+                .background(Color(hex: "#252535"))
+                .clipShape(RoundedRectangle(cornerRadius: 10))
+            Text(title)
+                .font(.caption2)
+        }
+        .foregroundColor(.white)
     }
 }
