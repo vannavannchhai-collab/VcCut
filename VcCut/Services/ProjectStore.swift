@@ -63,6 +63,15 @@ final class ProjectStore: ObservableObject {
         saveProjects()
     }
 
+    func duplicate(_ project: VideoProject) {
+        var copy = project
+        copy.id = UUID()
+        copy.name = "\(project.name) Copy"
+        copy.createdAt = Date()
+        copy.updatedAt = Date()
+        upsert(copy)
+    }
+
     func createNewProject(with clips: [TrackClip]) -> VideoProject {
         let count = projects.count + 1
         let project = VideoProject(
