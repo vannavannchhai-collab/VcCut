@@ -98,7 +98,7 @@ struct HomeView: View {
                 Text("New Project")
                     .font(.title3.bold())
                     .foregroundColor(.black)
-                Text("Videos & Photos • Effects • Voiceover • 4K 60fps")
+                Text("AI Cutout • Auto Captions • Effects • 4K 60fps")
                     .font(.caption)
                     .foregroundColor(.black.opacity(0.75))
             }
@@ -121,10 +121,10 @@ struct HomeView: View {
 
     private var quickToolsStrip: some View {
         HStack(spacing: 12) {
-            quickTile(icon: "sparkles", title: "Effects", color: "#A29BFE")
+            quickTile(icon: "person.crop.rectangle", title: "AI Cutout", color: "#A29BFE")
+            quickTile(icon: "captions.bubble", title: "Auto Cap", color: "#55EFC4")
             quickTile(icon: "mic.fill", title: "Voiceover", color: "#FD79A8")
-            quickTile(icon: "captions.bubble", title: "Text Pro", color: "#55EFC4")
-            quickTile(icon: "slider.horizontal.3", title: "Adjust", color: "#FFEAA7")
+            quickTile(icon: "sparkles", title: "Effects", color: "#FFEAA7")
         }
     }
 
