@@ -1,0 +1,244 @@
+import Foundation
+import SwiftUI
+import AVFoundation
+import Combine
+
+@MainActor
+final class EditorViewModel: ObservableObject {
+    @Published var project: VideoProject
+    @Published var player: AVPlayer = AVPlayer()
+    @Published var isPlaying: Bool = false
+    @Published var currentTime: Double = 0.0
+    @Published var selectedClipID: UUID?
+    @Published var selectedTextID: UUID?
+    @Published var activeToolTab: EditorToolTab = .edit
+    @Published var timelineScale: CGFloat = 48.0 // points per second
+    @Published var showExportSheet: Bool = false
+    @Published var showMediaPicker: Bool = false
+    @Published var isRebuildingPlayer: Bool = false
+
+    private var undoStack: [VideoProject] = []
+    private var redoStack: [VideoProject] = []
+    private var timeObserver: Any?
+    private let engine = VideoCompositionEngine()
+    private let store: ProjectStore
+
+    init(project: VideoProject, store: ProjectStore) {
+        self.project = project
+        self.store = store
+        self.selectedClipID = project.clips.first?.id
+        setupTimeObserver()
+        Task { await rebuildPlayer() }
+    }
+
+    deinit {
+        if let obs = timeObserver {
+            player.removeTimeObserver(obs)
+        }
+    }
+
+    var canUndo: Bool { !undoStack.isEmpty }
+    var canRedo: Bool { !redoStack.isEmpty }
+
+    var selectedClip: TrackClip? {
+        project.clips.first { $0.id == selectedClipID }
+    }
+
+    var selectedTextOverlay: TextOverlay? {
+        project.textOverlays.first { $0.id == selectedTextID }
+    }
+
+    private func pushUndo() {
+        undoStack.append(project)
+        if undoStack.count > 25 { undoStack.removeFirst() }
+        redoStack.removeAll()
+    }
+
+    func undo() {
+        guard let prev = undoStack.popLast() else { return }
+        redoStack.append(project)
+        project = prev
+        store.upsert(project)
+        Task { await rebuildPlayer() }
+    }
+
+    func redo() {
+        guard let next = redoStack.popLast() else { return }
+        undoStack.append(project)
+        project = next
+        store.upsert(project)
+        Task { await rebuildPlayer() }
+    }
+
+    private func setupTimeObserver() {
+        let interval = CMTime(seconds: 0.03, preferredTimescale: 600)
+        timeObserver = player.addPeriodicTimeObserver(forInterval: interval, queue: .main) { [weak self] time in
+            guard let self else { return }
+            self.currentTime = time.seconds
+            if self.currentTime >= max(0.1, self.project.totalDuration - 0.05) && self.isPlaying {
+                self.player.pause()
+                self.isPlaying = false
+                self.seek(to: 0)
+            }
+        }
+    }
+
+    func togglePlayPause() {
+        if isPlaying {
+            player.pause()
+            isPlaying = false
+        } else {
+            if currentTime >= max(0.1, project.totalDuration - 0.05) {
+                seek(to: 0)
+            }
+            player.play()
+            isPlaying = true
+        }
+    }
+
+    func seek(to seconds: Double) {
+        let clamped = max(0, min(seconds, project.totalDuration))
+        currentTime = clamped
+        let cmTime = CMTime(seconds: clamped, preferredTimescale: 600)
+        player.seek(to: cmTime, toleranceBefore: .zero, toleranceAfter: .zero)
+    }
+
+    func rebuildPlayer() async {
+        guard !project.clips.isEmpty else {
+            player.replaceCurrentItem(with: nil)
+            return
+        }
+        isRebuildingPlayer = true
+        let wasPlaying = isPlaying
+        let savedTime = currentTime
+        do {
+            let (comp, videoComp, audioMix) = try await engine.buildComposition(
+                for: project,
+                mediaURLProvider: { store.mediaURL(for: $0) },
+                includeOverlaysForExport: false
+            )
+            let item = AVPlayerItem(asset: comp)
+            item.videoComposition = videoComp
+            item.audioMix = audioMix
+            player.replaceCurrentItem(with: item)
+            seek(to: min(savedTime, project.totalDuration))
+            if wasPlaying { player.play() }
+        } catch {
+            print("Rebuild error: \(error)")
+        }
+        isRebuildingPlayer = false
+    }
+
+    // MARK: - Clip Editing Operations
+    func addClips(_ newClips: [TrackClip]) {
+        pushUndo()
+        project.clips.append(contentsOf: newClips)
+        if selectedClipID == nil { selectedClipID = newClips.first?.id }
+        store.upsert(project)
+        Task { await rebuildPlayer() }
+    }
+
+    func splitSelectedClipAtPlayhead() {
+        guard let id = selectedClipID,
+              let index = project.clips.firstIndex(where: { $0.id == id }) else { return }
+
+        var offset: Double = 0
+        for i in 0..<index { offset += project.clips[i].effectiveDuration }
+
+        let clip = project.clips[index]
+        let localTime = currentTime - offset
+        guard localTime > 0.25 && localTime < clip.effectiveDuration - 0.25 else { return }
+
+        pushUndo()
+        let splitSourcePoint = clip.trimStart + localTime * clip.speed
+
+        var firstPart = clip
+        firstPart.trimEnd = splitSourcePoint
+
+        var secondPart = clip
+        secondPart.id = UUID()
+        secondPart.trimStart = splitSourcePoint
+
+        project.clips.remove(at: index)
+        project.clips.insert(contentsOf: [firstPart, secondPart], at: index)
+        selectedClipID = secondPart.id
+        store.upsert(project)
+        Task { await rebuildPlayer() }
+    }
+
+    func deleteSelectedClip() {
+        guard let id = selectedClipID, project.clips.count > 1 else { return }
+        pushUndo()
+        project.clips.removeAll { $0.id == id }
+        selectedClipID = project.clips.first?.id
+        store.upsert(project)
+        Task { await rebuildPlayer() }
+    }
+
+    func duplicateSelectedClip() {
+        guard let id = selectedClipID,
+              let index = project.clips.firstIndex(where: { $0.id == id }) else { return }
+        pushUndo()
+        var copy = project.clips[index]
+        copy.id = UUID()
+        project.clips.insert(copy, at: index + 1)
+        selectedClipID = copy.id
+        store.upsert(project)
+        Task { await rebuildPlayer() }
+    }
+
+    func updateSelectedClip(_ transform: (inout TrackClip) -> Void, rebuild: Bool = true) {
+        guard let id = selectedClipID,
+              let index = project.clips.firstIndex(where: { $0.id == id }) else { return }
+        pushUndo()
+        transform(&project.clips[index])
+        store.upsert(project)
+        if rebuild {
+            Task { await rebuildPlayer() }
+        }
+    }
+
+    func setAspectRatio(_ ratio: AspectRatioPreset) {
+        pushUndo()
+        project.aspectRatio = ratio
+        store.upsert(project)
+        Task { await rebuildPlayer() }
+    }
+
+    // MARK: - Text & Sticker Overlays
+    func addTextOverlay(_ text: String = "Tap to edit") {
+        pushUndo()
+        let overlay = TextOverlay(
+            text: text,
+            startTime: currentTime,
+            duration: min(3.0, max(1.0, project.totalDuration - currentTime))
+        )
+        project.textOverlays.append(overlay)
+        selectedTextID = overlay.id
+        store.upsert(project)
+    }
+
+    func updateTextOverlay(_ overlay: TextOverlay) {
+        guard let idx = project.textOverlays.firstIndex(where: { $0.id == overlay.id }) else { return }
+        project.textOverlays[idx] = overlay
+        store.upsert(project)
+    }
+
+    func deleteTextOverlay(_ id: UUID) {
+        pushUndo()
+        project.textOverlays.removeAll { $0.id == id }
+        if selectedTextID == id { selectedTextID = nil }
+        store.upsert(project)
+    }
+
+    func addSticker(_ symbol: String) {
+        pushUndo()
+        let sticker = StickerOverlay(
+            symbol: symbol,
+            startTime: currentTime,
+            duration: min(3.0, max(1.0, project.totalDuration - currentTime))
+        )
+        project.stickers.append(sticker)
+        store.upsert(project)
+    }
+}
