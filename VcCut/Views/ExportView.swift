@@ -7,6 +7,7 @@ struct ExportView: View {
 
     let project: VideoProject
     let resolution: ExportResolution
+    let fps: ExportFPS
 
     @State private var progress: Float = 0.0
     @State private var exportedURL: URL?
@@ -64,7 +65,7 @@ struct ExportView: View {
                             .tint(Color(hex: "#00F0FF"))
                             .scaleEffect(y: 2)
                             .padding(.horizontal, 32)
-                        Text("Exporting \(resolution.rawValue) • \(Int(progress * 100))%")
+                        Text("Exporting \(resolution.rawValue) • \(fps.label) • \(Int(progress * 100))%")
                             .font(.headline)
                             .foregroundColor(.white)
                         Text("Keep VcCut open while rendering...")
@@ -92,6 +93,7 @@ struct ExportView: View {
             let url = try await engine.exportProject(
                 project,
                 resolution: resolution,
+                fps: fps,
                 mediaURLProvider: { store.mediaURL(for: $0) }
             ) { p in
                 Task { @MainActor in
