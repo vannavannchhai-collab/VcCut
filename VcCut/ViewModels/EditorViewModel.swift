@@ -17,9 +17,12 @@ final class EditorViewModel: ObservableObject {
     @Published var showExportSheet: Bool = false
     @Published var showMediaPicker: Bool = false
     @Published var showAudioImporter: Bool = false
+    @Published var isFullscreenPreview: Bool = false
     @Published var isRebuildingPlayer: Bool = false
     @Published var isGeneratingCaptions: Bool = false
     @Published var statusBanner: String?
+    @Published var activeBrushColorHex: String = "#00F0FF"
+    @Published var activeBrushWidth: Double = 6.0
 
     private var undoStack: [VideoProject] = []
     private var redoStack: [VideoProject] = []
@@ -161,6 +164,7 @@ final class EditorViewModel: ObservableObject {
         let localTime = currentTime - offset
         guard localTime > 0.25 && localTime < clip.effectiveDuration - 0.25 else { return }
 
+        Haptics.tap(.medium)
         pushUndo()
         let splitSourcePoint = clip.trimStart + localTime * clip.speed
 
@@ -228,6 +232,17 @@ final class EditorViewModel: ObservableObject {
         isGeneratingCaptions = false
     }
 
+    func addBuiltInSFX(_ type: SoundFXType) {
+        let fileName = "sfx_\(type.rawValue.lowercased())_\(UUID().uuidString.prefix(6)).wav"
+        let dest = store.mediaURL(for: fileName)
+        do {
+            let dur = try SoundFXGenerator.generate(type, to: dest)
+            addAudioClip(title: "SFX: \(type.rawValue)", fileName: fileName, duration: dur, isVoiceover: false)
+        } catch {
+            statusBanner = "SFX error: \(error.localizedDescription)"
+        }
+    }
+
     func moveSelectedClip(offset: Int) {
         guard let id = selectedClipID,
               let idx = project.clips.firstIndex(where: { $0.id == id }) else { return }
@@ -246,6 +261,20 @@ final class EditorViewModel: ObservableObject {
         selectedClipID = project.clips.first?.id
         store.upsert(project)
         Task { await rebuildPlayer() }
+    }
+
+    func applyMagicMix() {
+        updateSelectedClip { clip in
+            clip.customFilterRecipe = PresetCatalog.filters.randomElement()
+            clip.effect = VideoEffectPreset.allCases.randomElement() ?? .none
+            clip.motionFX = MotionFXPreset.allCases.randomElement() ?? .none
+            clip.adjustment.brightness = Double.random(in: -0.12...0.12)
+            clip.adjustment.contrast = Double.random(in: 0.9...1.35)
+            clip.adjustment.saturation = Double.random(in: 0.7...1.5)
+            clip.adjustment.temperature = Double.random(in: 4800...8200)
+        }
+        Haptics.success()
+        statusBanner = "Magic Mix applied!"
     }
 
     func duplicateSelectedClip() {
@@ -285,6 +314,13 @@ final class EditorViewModel: ObservableObject {
         Task { await rebuildPlayer() }
     }
 
+    func setFrameStyle(_ style: CanvasFrameStyle) {
+        pushUndo()
+        project.frameStyle = style
+        store.upsert(project)
+        Task { await rebuildPlayer() }
+    }
+
     func addAudioClip(title: String, fileName: String, duration: Double, isVoiceover: Bool = false) {
         pushUndo()
         let audio = AudioClip(
@@ -306,12 +342,15 @@ final class EditorViewModel: ObservableObject {
         Task { await rebuildPlayer() }
     }
 
-    func addTextOverlay(_ text: String = "VcCut Pro") {
+    func addTextOverlay(_ text: String = "VcCut Pro", fontStyle: TextFontStyle = .modern, colorHex: String = "#FFFFFF", bgHex: String? = "#000000") {
         pushUndo()
         let overlay = TextOverlay(
             text: text,
             startTime: currentTime,
-            duration: min(3.0, max(1.0, project.totalDuration - currentTime))
+            duration: min(3.0, max(1.0, project.totalDuration - currentTime)),
+            fontStyle: fontStyle,
+            colorHex: colorHex,
+            backgroundHex: bgHex
         )
         project.textOverlays.append(overlay)
         selectedTextID = overlay.id
@@ -346,6 +385,34 @@ final class EditorViewModel: ObservableObject {
     func updateSticker(_ sticker: StickerOverlay) {
         guard let idx = project.stickers.firstIndex(where: { $0.id == sticker.id }) else { return }
         project.stickers[idx] = sticker
+        store.upsert(project)
+    }
+
+    func addDrawingStroke(_ points: [NormalizedPoint]) {
+        guard points.count > 1 else { return }
+        pushUndo()
+        let stroke = DrawingStroke(
+            points: points,
+            colorHex: activeBrushColorHex,
+            lineWidth: activeBrushWidth,
+            startTime: currentTime,
+            duration: max(2.0, project.totalDuration - currentTime)
+        )
+        project.drawings.append(stroke)
+        store.upsert(project)
+    }
+
+    func undoLastDrawing() {
+        guard !project.drawings.isEmpty else { return }
+        pushUndo()
+        project.drawings.removeLast()
+        store.upsert(project)
+    }
+
+    func clearDrawings() {
+        guard !project.drawings.isEmpty else { return }
+        pushUndo()
+        project.drawings.removeAll()
         store.upsert(project)
     }
 
