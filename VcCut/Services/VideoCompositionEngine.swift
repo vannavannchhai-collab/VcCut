@@ -2,6 +2,7 @@ import Foundation
 import AVFoundation
 import CoreImage
 import UIKit
+import SwiftUI
 
 enum ExportResolution: String, CaseIterable, Identifiable {
     case p720 = "720p"
@@ -19,7 +20,7 @@ enum ExportResolution: String, CaseIterable, Identifiable {
     }
 }
 
-final class VideoCompositionEngine {
+final class VideoCompositionEngine: @unchecked Sendable {
     private let ciContext = CIContext(options: [.useSoftwareRenderer: false])
 
     func buildComposition(
