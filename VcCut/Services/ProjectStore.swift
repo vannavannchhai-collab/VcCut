@@ -72,10 +72,12 @@ final class ProjectStore: ObservableObject {
         upsert(copy)
     }
 
-    func createNewProject(with clips: [TrackClip]) -> VideoProject {
+    func createNewProject(with clips: [TrackClip], aspectRatio: AspectRatioPreset = .portrait9x16, frameStyle: CanvasFrameStyle = .none) -> VideoProject {
         let count = projects.count + 1
         let project = VideoProject(
             name: "Project \(count)",
+            aspectRatio: aspectRatio,
+            frameStyle: frameStyle,
             clips: clips
         )
         upsert(project)
