@@ -26,6 +26,14 @@ struct ToolPanels: View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 16) {
                 toolButton("Split", icon: "scissors") { viewModel.splitSelectedClipAtPlayhead() }
+                toolButton("Freeze", icon: "snowflake") {
+                    Task { await viewModel.freezeSelectedClipAtPlayhead() }
+                }
+                if let clip = viewModel.selectedClip {
+                    toolButton(clip.removeBackground ? "BG On" : "Cutout", icon: "person.crop.rectangle") {
+                        viewModel.updateSelectedClip { $0.removeBackground.toggle() }
+                    }
+                }
                 toolButton("Duplicate", icon: "plus.square.on.square") { viewModel.duplicateSelectedClip() }
                 toolButton("Rotate", icon: "rotate.right") {
                     viewModel.updateSelectedClip { $0.rotationDegrees = ($0.rotationDegrees + 90) % 360 }
@@ -83,6 +91,19 @@ struct ToolPanels: View {
                             ),
                             in: 0.25...4.0,
                             step: 0.25
+                        )
+                        .frame(width: 100)
+                    }
+                    VStack(spacing: 4) {
+                        Text("Opacity \(Int(clip.opacity * 100))%")
+                            .font(.caption2)
+                            .foregroundColor(.white)
+                        Slider(
+                            value: Binding(
+                                get: { clip.opacity },
+                                set: { val in viewModel.updateSelectedClip { $0.opacity = val } }
+                            ),
+                            in: 0.1...1.0
                         )
                         .frame(width: 100)
                     }
@@ -253,12 +274,22 @@ struct ToolPanels: View {
                 }
                 .padding(.horizontal, 12)
             } else {
-                Button {
-                    viewModel.addTextOverlay("VcCut Pro")
-                } label: {
-                    Label("Add Text at Playhead", systemImage: "plus.circle.fill")
-                        .font(.subheadline.bold())
-                        .foregroundColor(Color(hex: "#00F0FF"))
+                HStack(spacing: 24) {
+                    Button {
+                        viewModel.addTextOverlay("VcCut Pro")
+                    } label: {
+                        Label("Add Text", systemImage: "plus.circle.fill")
+                            .font(.subheadline.bold())
+                            .foregroundColor(Color(hex: "#00F0FF"))
+                    }
+
+                    Button {
+                        Task { await viewModel.generateAutoCaptionsForSelectedClip() }
+                    } label: {
+                        Label("Auto Captions", systemImage: "captions.bubble.fill")
+                            .font(.subheadline.bold())
+                            .foregroundColor(Color(hex: "#55EFC4"))
+                    }
                 }
             }
         }
@@ -342,6 +373,16 @@ struct ToolPanels: View {
                         get: { clip.adjustment.exposure },
                         set: { v in viewModel.updateSelectedClip { $0.adjustment.exposure = v } }
                     ), range: -1.5...1.5)
+
+                    adjustSlider("Sharpen", value: Binding(
+                        get: { clip.adjustment.sharpen },
+                        set: { v in viewModel.updateSelectedClip { $0.adjustment.sharpen = v } }
+                    ), range: 0.0...1.5)
+
+                    adjustSlider("Temp", value: Binding(
+                        get: { clip.adjustment.temperature },
+                        set: { v in viewModel.updateSelectedClip { $0.adjustment.temperature = v } }
+                    ), range: 3500...9500)
 
                     adjustSlider("Vignette", value: Binding(
                         get: { clip.adjustment.vignette },
