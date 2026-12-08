@@ -1,5 +1,5 @@
 import SwiftUI
-import WaveformScrubber
+import AVFoundation
 
 struct TimelineView: View {
     @EnvironmentObject var store: ProjectStore
@@ -122,18 +122,8 @@ struct TimelineView: View {
             HStack(spacing: 4) {
                 ForEach(viewModel.project.audioClips) { audio in
                     ZStack(alignment: .leading) {
-                        WaveformScrubber(
-                            drawer: BarDrawer(config: .init(barWidth: 2, spacing: 2, minBarHeight: 2, cornerRadius: 1)),
-                            url: store.mediaURL(for: audio.fileName),
-                            progress: .constant(1.0)
-                        )
-                        .waveformScrubberStyle(
-                            DefaultWaveformScrubberStyle(
-                                active: .white.opacity(0.65),
-                                inactive: .white.opacity(0.25)
-                            )
-                        )
-                        .allowsHitTesting(false)
+                        AudioWaveformBarView(url: store.mediaURL(for: audio.fileName))
+                            .allowsHitTesting(false)
 
                         HStack(spacing: 4) {
                             Image(systemName: audio.isVoiceover ? "mic.fill" : "waveform")
@@ -172,6 +162,92 @@ struct TimelineView: View {
                     .frame(width: viewModel.timelineScale, alignment: .leading)
             }
         }
+    }
+}
+
+struct AudioWaveformBarView: View {
+    let url: URL
+    @State private var bars: [CGFloat] = []
+
+    var body: some View {
+        Canvas { context, size in
+            let count = bars.isEmpty ? 24 : bars.count
+            let step = size.width / CGFloat(max(1, count))
+            let barW = max(1.5, step * 0.55)
+            for idx in 0..<count {
+                let norm: CGFloat = bars.isEmpty ? 0.35 : bars[idx]
+                let h = max(3, size.height * 0.8 * norm)
+                let rect = CGRect(
+                    x: CGFloat(idx) * step,
+                    y: (size.height - h) / 2.0,
+                    width: barW,
+                    height: h
+                )
+                context.fill(
+                    Path(roundedRect: rect, cornerRadius: 1),
+                    with: .color(.white.opacity(0.35))
+                )
+            }
+        }
+        .task(id: url) {
+            let loaded = await Self.extractPeaks(from: url, targetCount: 36)
+            if !loaded.isEmpty {
+                bars = loaded
+            }
+        }
+    }
+
+    private static func extractPeaks(from url: URL, targetCount: Int) async -> [CGFloat] {
+        await Task.detached(priority: .utility) {
+            let asset = AVURLAsset(url: url)
+            guard let tracks = try? await asset.loadTracks(withMediaType: .audio),
+                  let track = tracks.first,
+                  let reader = try? AVAssetReader(asset: asset) else {
+                return []
+            }
+            let settings: [String: Any] = [
+                AVFormatIDKey: kAudioFormatLinearPCM,
+                AVLinearPCMBitDepthKey: 16,
+                AVLinearPCMIsBigEndianKey: false,
+                AVLinearPCMIsFloatKey: false,
+                AVLinearPCMIsNonInterleaved: false
+            ]
+            let output = AVAssetReaderTrackOutput(track: track, outputSettings: settings)
+            reader.add(output)
+            guard reader.startReading() else { return [] }
+
+            var allSamples: [Float] = []
+            while let buffer = output.copyNextSampleBuffer() {
+                if let block = CMSampleBufferGetDataBuffer(buffer) {
+                    var length = 0
+                    var ptr: UnsafeMutablePointer<Int8>?
+                    if CMBlockBufferGetDataPointer(block, atOffset: 0, lengthAtOffsetOut: nil, totalLengthOut: &length, dataPointerOut: &ptr) == noErr,
+                       let ptr {
+                        let count = length / MemoryLayout<Int16>.size
+                        ptr.withMemoryRebound(to: Int16.self, capacity: count) { samplesPtr in
+                            let strideStep = max(1, count / 128)
+                            var i = 0
+                            while i < count {
+                                allSamples.append(abs(Float(samplesPtr[i])) / Float(Int16.max))
+                                i += strideStep
+                            }
+                        }
+                    }
+                }
+                CMSampleBufferInvalidate(buffer)
+            }
+            guard !allSamples.isEmpty else { return [] }
+            let chunkSize = max(1, allSamples.count / targetCount)
+            var result: [CGFloat] = []
+            for bucket in 0..<targetCount {
+                let start = bucket * chunkSize
+                let end = min(allSamples.count, start + chunkSize)
+                if start >= end { break }
+                let peak = allSamples[start..<end].max() ?? 0.2
+                result.append(CGFloat(min(1.0, max(0.15, peak))))
+            }
+            return result
+        }.value
     }
 }
 
