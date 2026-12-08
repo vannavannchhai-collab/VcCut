@@ -15,7 +15,6 @@ struct TimelineView: View {
                     VStack(alignment: .leading, spacing: 8) {
                         timeRuler
 
-                        // Video Track with Transition Badges
                         HStack(spacing: 4) {
                             ForEach(Array(viewModel.project.clips.enumerated()), id: \.element.id) { idx, clip in
                                 ClipCellView(
@@ -60,7 +59,6 @@ struct TimelineView: View {
                             }
                         }
 
-                        // Text Track
                         if !viewModel.project.textOverlays.isEmpty {
                             HStack(spacing: 4) {
                                 ForEach(viewModel.project.textOverlays) { overlay in
@@ -83,7 +81,6 @@ struct TimelineView: View {
                             }
                         }
 
-                        // Audio / Voiceover Track
                         if !viewModel.project.audioClips.isEmpty {
                             HStack(spacing: 4) {
                                 ForEach(viewModel.project.audioClips) { audio in
