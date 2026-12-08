@@ -1,8 +1,12 @@
 import SwiftUI
+import UniformTypeIdentifiers
+import PhotosUI
+import AVFoundation
 
 struct ToolPanels: View {
     @ObservedObject var viewModel: EditorViewModel
     @StateObject private var recorder = VoiceoverRecorder()
+    @State private var audioVideoItem: PhotosPickerItem?
 
     var body: some View {
         Group {
@@ -20,6 +24,56 @@ struct ToolPanels: View {
         .frame(height: 118)
         .frame(maxWidth: .infinity)
         .background(Color(hex: "#161620"))
+        .fileImporter(
+            isPresented: $viewModel.showAudioImporter,
+            allowedContentTypes: [.audio, .mp3, .mpeg4Audio, .wav, .aiff],
+            allowsMultipleSelection: false
+        ) { result in
+            switch result {
+            case .success(let urls):
+                guard let url = urls.first else { return }
+                handleImportedAudioURL(url)
+            case .failure(let error):
+                viewModel.statusBanner = "Import failed: \(error.localizedDescription)"
+            }
+        }
+    }
+
+    private func handleImportedAudioURL(_ url: URL) {
+        let accessing = url.startAccessingSecurityScopedResource()
+        defer { if accessing { url.stopAccessingSecurityScopedResource() } }
+
+        let ext = url.pathExtension.isEmpty ? "m4a" : url.pathExtension
+        let safeName = "audio_\(UUID().uuidString.prefix(8)).\(ext)"
+        let dest = viewModel.store.mediaURL(for: safeName)
+        let title = url.deletingPathExtension().lastPathComponent
+
+        var coordError: NSError?
+        var copySuccess = false
+        NSFileCoordinator().coordinate(readingItemAt: url, options: [], error: &coordError) { newURL in
+            do {
+                if FileManager.default.fileExists(atPath: dest.path) {
+                    try FileManager.default.removeItem(at: dest)
+                }
+                try FileManager.default.copyItem(at: newURL, to: dest)
+                copySuccess = true
+            } catch {
+                viewModel.statusBanner = "Copy error: \(error.localizedDescription)"
+            }
+        }
+
+        if let coordError {
+            viewModel.statusBanner = "File error: \(coordError.localizedDescription)"
+            return
+        }
+        guard copySuccess else { return }
+
+        Task {
+            let asset = AVURLAsset(url: dest)
+            let loaded = (try? await asset.load(.duration).seconds) ?? 10.0
+            let dur = (loaded.isFinite && loaded > 0.2) ? loaded : 10.0
+            viewModel.addAudioClip(title: title, fileName: safeName, duration: dur)
+        }
     }
 
     private var editPanel: some View {
@@ -119,8 +173,36 @@ struct ToolPanels: View {
     private var audioPanel: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 16) {
-                toolButton("Import Music", icon: "music.note.list") {
+                toolButton("Files", icon: "folder.badge.plus") {
                     viewModel.showAudioImporter = true
+                }
+
+                PhotosPicker(selection: $audioVideoItem, matching: .videos) {
+                    VStack(spacing: 6) {
+                        Image(systemName: "waveform.and.magnifyingglass")
+                            .font(.system(size: 18))
+                            .frame(width: 40, height: 40)
+                            .background(Color(hex: "#252535"))
+                            .clipShape(RoundedRectangle(cornerRadius: 10))
+                        Text("Extract")
+                            .font(.caption2)
+                    }
+                    .foregroundColor(.white)
+                }
+                .onChange(of: audioVideoItem) { item in
+                    guard let item else { return }
+                    Task {
+                        if let movie = try? await item.loadTransferable(type: VideoTransferable.self) {
+                            let fileName = "ext_\(UUID().uuidString.prefix(8)).mov"
+                            let dest = viewModel.store.mediaURL(for: fileName)
+                            try? FileManager.default.copyItem(at: movie.url, to: dest)
+                            let asset = AVURLAsset(url: dest)
+                            let loaded = (try? await asset.load(.duration).seconds) ?? 10.0
+                            let dur = (loaded.isFinite && loaded > 0.2) ? loaded : 10.0
+                            viewModel.addAudioClip(title: "Extracted", fileName: fileName, duration: dur)
+                        }
+                        audioVideoItem = nil
+                    }
                 }
 
                 Button {
