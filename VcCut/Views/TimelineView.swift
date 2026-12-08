@@ -1,4 +1,5 @@
 import SwiftUI
+import WaveformScrubber
 
 struct TimelineView: View {
     @EnvironmentObject var store: ProjectStore
@@ -84,19 +85,34 @@ struct TimelineView: View {
                         if !viewModel.project.audioClips.isEmpty {
                             HStack(spacing: 4) {
                                 ForEach(viewModel.project.audioClips) { audio in
-                                    HStack(spacing: 4) {
-                                        Image(systemName: audio.isVoiceover ? "mic.fill" : "waveform")
-                                        Text(audio.title)
-                                            .lineLimit(1)
+                                    ZStack(alignment: .leading) {
+                                        WaveformScrubber(
+                                            drawer: BarDrawer(config: .init(barWidth: 2, spacing: 2, minBarHeight: 2, cornerRadius: 1)),
+                                            url: store.mediaURL(for: audio.fileName),
+                                            progress: .constant(1.0)
+                                        )
+                                        .waveformScrubberStyle(
+                                            DefaultWaveformScrubberStyle(
+                                                active: .white.opacity(0.65),
+                                                inactive: .white.opacity(0.25)
+                                            )
+                                        )
+                                        .allowsHitTesting(false)
+
+                                        HStack(spacing: 4) {
+                                            Image(systemName: audio.isVoiceover ? "mic.fill" : "waveform")
+                                            Text(audio.title)
+                                                .lineLimit(1)
+                                        }
+                                        .font(.caption2.bold())
+                                        .foregroundColor(.white)
+                                        .padding(.horizontal, 6)
                                     }
-                                    .font(.caption2)
-                                    .foregroundColor(.white)
-                                    .padding(.horizontal, 8)
                                     .frame(
-                                        width: max(64, CGFloat(audio.duration) * viewModel.timelineScale),
-                                        height: 22
+                                        width: max(72, CGFloat(audio.duration) * viewModel.timelineScale),
+                                        height: 28
                                     )
-                                    .background(audio.isVoiceover ? Color(hex: "#6C5CE7").opacity(0.9) : Color(hex: "#0984E3").opacity(0.9))
+                                    .background(audio.isVoiceover ? Color(hex: "#6C5CE7").opacity(0.85) : Color(hex: "#0984E3").opacity(0.85))
                                     .clipShape(RoundedRectangle(cornerRadius: 5))
                                     .contextMenu {
                                         Button(role: .destructive) {
