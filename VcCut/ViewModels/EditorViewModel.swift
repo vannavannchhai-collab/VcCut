@@ -11,17 +11,19 @@ final class EditorViewModel: ObservableObject {
     @Published var currentTime: Double = 0.0
     @Published var selectedClipID: UUID?
     @Published var selectedTextID: UUID?
+    @Published var selectedStickerID: UUID?
     @Published var activeToolTab: EditorToolTab = .edit
-    @Published var timelineScale: CGFloat = 48.0 // points per second
+    @Published var timelineScale: CGFloat = 48.0
     @Published var showExportSheet: Bool = false
     @Published var showMediaPicker: Bool = false
+    @Published var showAudioImporter: Bool = false
     @Published var isRebuildingPlayer: Bool = false
 
     private var undoStack: [VideoProject] = []
     private var redoStack: [VideoProject] = []
     private var timeObserver: Any?
     private let engine = VideoCompositionEngine()
-    private let store: ProjectStore
+    let store: ProjectStore
 
     init(project: VideoProject, store: ProjectStore) {
         self.project = project
@@ -30,8 +32,6 @@ final class EditorViewModel: ObservableObject {
         setupTimeObserver()
         Task { await rebuildPlayer() }
     }
-
-
 
     var canUndo: Bool { !undoStack.isEmpty }
     var canRedo: Bool { !redoStack.isEmpty }
@@ -64,6 +64,14 @@ final class EditorViewModel: ObservableObject {
         project = next
         store.upsert(project)
         Task { await rebuildPlayer() }
+    }
+
+    func cleanup() {
+        player.pause()
+        if let obs = timeObserver {
+            player.removeTimeObserver(obs)
+            timeObserver = nil
+        }
     }
 
     private func setupTimeObserver() {
@@ -128,7 +136,7 @@ final class EditorViewModel: ObservableObject {
         isRebuildingPlayer = false
     }
 
-    // MARK: - Clip Editing Operations
+    // MARK: - Clip Operations
     func addClips(_ newClips: [TrackClip]) {
         pushUndo()
         project.clips.append(contentsOf: newClips)
@@ -161,6 +169,17 @@ final class EditorViewModel: ObservableObject {
         project.clips.remove(at: index)
         project.clips.insert(contentsOf: [firstPart, secondPart], at: index)
         selectedClipID = secondPart.id
+        store.upsert(project)
+        Task { await rebuildPlayer() }
+    }
+
+    func moveSelectedClip(offset: Int) {
+        guard let id = selectedClipID,
+              let idx = project.clips.firstIndex(where: { $0.id == id }) else { return }
+        let target = idx + offset
+        guard target >= 0 && target < project.clips.count else { return }
+        pushUndo()
+        project.clips.swapAt(idx, target)
         store.upsert(project)
         Task { await rebuildPlayer() }
     }
@@ -204,8 +223,37 @@ final class EditorViewModel: ObservableObject {
         Task { await rebuildPlayer() }
     }
 
+    func setBackgroundStyle(_ style: CanvasBackgroundStyle) {
+        pushUndo()
+        project.backgroundStyle = style
+        store.upsert(project)
+        Task { await rebuildPlayer() }
+    }
+
+    // MARK: - Audio & Voiceover
+    func addAudioClip(title: String, fileName: String, duration: Double, isVoiceover: Bool = false) {
+        pushUndo()
+        let audio = AudioClip(
+            title: title,
+            fileName: fileName,
+            startTime: currentTime,
+            duration: duration,
+            isVoiceover: isVoiceover
+        )
+        project.audioClips.append(audio)
+        store.upsert(project)
+        Task { await rebuildPlayer() }
+    }
+
+    func deleteAudioClip(_ id: UUID) {
+        pushUndo()
+        project.audioClips.removeAll { $0.id == id }
+        store.upsert(project)
+        Task { await rebuildPlayer() }
+    }
+
     // MARK: - Text & Sticker Overlays
-    func addTextOverlay(_ text: String = "Tap to edit") {
+    func addTextOverlay(_ text: String = "VcCut Edit") {
         pushUndo()
         let overlay = TextOverlay(
             text: text,
@@ -238,6 +286,20 @@ final class EditorViewModel: ObservableObject {
             duration: min(3.0, max(1.0, project.totalDuration - currentTime))
         )
         project.stickers.append(sticker)
+        selectedStickerID = sticker.id
+        store.upsert(project)
+    }
+
+    func updateSticker(_ sticker: StickerOverlay) {
+        guard let idx = project.stickers.firstIndex(where: { $0.id == sticker.id }) else { return }
+        project.stickers[idx] = sticker
+        store.upsert(project)
+    }
+
+    func deleteSticker(_ id: UUID) {
+        pushUndo()
+        project.stickers.removeAll { $0.id == id }
+        if selectedStickerID == id { selectedStickerID = nil }
         store.upsert(project)
     }
 }
