@@ -13,8 +13,8 @@ struct MediaPickerView: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 20) {
-                PhotosPicker(selection: $selectedItems, maxSelectionCount: 10, matching: .videos) {
-                    Label("Choose Videos from Library", systemImage: "photo.on.rectangle.angled")
+                PhotosPicker(selection: $selectedItems, maxSelectionCount: 10, matching: .any(of: [.videos, .images])) {
+                    Label("Choose Videos or Photos", systemImage: "photo.on.rectangle.angled")
                         .font(.headline)
                         .foregroundColor(.black)
                         .padding()
@@ -49,6 +49,11 @@ struct MediaPickerView: View {
                             let asset = AVURLAsset(url: dest)
                             let dur = (try? await asset.load(.duration).seconds) ?? 5.0
                             clips.append(TrackClip(mediaFileName: fileName, sourceDuration: dur, trimEnd: dur))
+                        } else if let imgData = try? await item.loadTransferable(type: Data.self) {
+                            let fileName = "\(UUID().uuidString).mp4"
+                            let dest = store.mediaURL(for: fileName)
+                            try? await ImageToVideoConverter.convert(imageData: imgData, to: dest, duration: 3.0)
+                            clips.append(TrackClip(mediaFileName: fileName, isPhoto: true, sourceDuration: 3.0, trimEnd: 3.0))
                         }
                     }
                     isLoading = false
