@@ -85,7 +85,7 @@ struct HomeView: View {
     }
 
     private var newProjectHeroCard: some View {
-        PhotosPicker(selection: $selectedItems, maxSelectionCount: 15, matching: .videos) {
+        PhotosPicker(selection: $selectedItems, maxSelectionCount: 15, matching: .any(of: [.videos, .images])) {
             VStack(spacing: 14) {
                 ZStack {
                     Circle()
@@ -98,7 +98,7 @@ struct HomeView: View {
                 Text("New Project")
                     .font(.title3.bold())
                     .foregroundColor(.black)
-                Text("Multi-track • Transitions • Voiceover • 4K Export")
+                Text("Videos & Photos • Effects • Voiceover • 4K 60fps")
                     .font(.caption)
                     .foregroundColor(.black.opacity(0.75))
             }
@@ -121,7 +121,7 @@ struct HomeView: View {
 
     private var quickToolsStrip: some View {
         HStack(spacing: 12) {
-            quickTile(icon: "wand.and.stars", title: "Effects", color: "#A29BFE")
+            quickTile(icon: "sparkles", title: "Effects", color: "#A29BFE")
             quickTile(icon: "mic.fill", title: "Voiceover", color: "#FD79A8")
             quickTile(icon: "captions.bubble", title: "Text Pro", color: "#55EFC4")
             quickTile(icon: "slider.horizontal.3", title: "Adjust", color: "#FFEAA7")
@@ -206,6 +206,11 @@ struct HomeView: View {
                 let asset = AVURLAsset(url: dest)
                 let dur = (try? await asset.load(.duration).seconds) ?? 5.0
                 clips.append(TrackClip(mediaFileName: fileName, sourceDuration: dur, trimEnd: dur))
+            } else if let imgData = try? await item.loadTransferable(type: Data.self) {
+                let fileName = "\(UUID().uuidString).mp4"
+                let dest = store.mediaURL(for: fileName)
+                try? await ImageToVideoConverter.convert(imageData: imgData, to: dest, duration: 3.0)
+                clips.append(TrackClip(mediaFileName: fileName, isPhoto: true, sourceDuration: 3.0, trimEnd: 3.0))
             }
         }
         selectedItems = []
