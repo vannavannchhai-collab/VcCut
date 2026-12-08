@@ -18,6 +18,8 @@ final class EditorViewModel: ObservableObject {
     @Published var showMediaPicker: Bool = false
     @Published var showAudioImporter: Bool = false
     @Published var isRebuildingPlayer: Bool = false
+    @Published var isGeneratingCaptions: Bool = false
+    @Published var statusBanner: String?
 
     private var undoStack: [VideoProject] = []
     private var redoStack: [VideoProject] = []
@@ -174,6 +176,56 @@ final class EditorViewModel: ObservableObject {
         selectedClipID = secondPart.id
         store.upsert(project)
         Task { await rebuildPlayer() }
+    }
+
+    func freezeSelectedClipAtPlayhead() async {
+        guard let id = selectedClipID,
+              let index = project.clips.firstIndex(where: { $0.id == id }) else { return }
+
+        var offset: Double = 0
+        for i in 0..<index { offset += project.clips[i].effectiveDuration }
+        let clip = project.clips[index]
+        let localTime = max(0, min(clip.effectiveDuration, currentTime - offset))
+        let sourceTime = clip.trimStart + localTime * clip.speed
+
+        let url = store.mediaURL(for: clip.mediaFileName)
+        guard let img = await ThumbnailGenerator.shared.thumbnail(for: url, at: sourceTime, maxSize: CGSize(width: 1920, height: 1920)),
+              let data = img.jpegData(compressionQuality: 0.9) else { return }
+
+        let freezeFile = "freeze_\(UUID().uuidString.prefix(6)).mp4"
+        let dest = store.mediaURL(for: freezeFile)
+        try? await ImageToVideoConverter.convert(imageData: data, to: dest, duration: 2.0)
+
+        pushUndo()
+        let freezeClip = TrackClip(mediaFileName: freezeFile, isPhoto: true, sourceDuration: 2.0, trimEnd: 2.0)
+        project.clips.insert(freezeClip, at: index + 1)
+        selectedClipID = freezeClip.id
+        store.upsert(project)
+        await rebuildPlayer()
+    }
+
+    func generateAutoCaptionsForSelectedClip() async {
+        guard let id = selectedClipID,
+              let index = project.clips.firstIndex(where: { $0.id == id }) else { return }
+        var offset: Double = 0
+        for i in 0..<index { offset += project.clips[i].effectiveDuration }
+
+        isGeneratingCaptions = true
+        let url = store.mediaURL(for: project.clips[index].mediaFileName)
+        do {
+            let captions = try await AutoCaptionService.generateCaptions(from: url, offsetTime: offset)
+            if !captions.isEmpty {
+                pushUndo()
+                project.textOverlays.append(contentsOf: captions)
+                store.upsert(project)
+                statusBanner = "Added \(captions.count) auto captions"
+            } else {
+                statusBanner = "No speech detected in clip"
+            }
+        } catch {
+            statusBanner = error.localizedDescription
+        }
+        isGeneratingCaptions = false
     }
 
     func moveSelectedClip(offset: Int) {
