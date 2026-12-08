@@ -10,6 +10,7 @@ struct ToolPanels: View {
             case .edit: editPanel
             case .audio: audioPanel
             case .text: textPanel
+            case .effects: effectsPanel
             case .filters: filtersPanel
             case .adjust: adjustPanel
             case .canvas: canvasPanel
@@ -38,6 +39,40 @@ struct ToolPanels: View {
 
                 if let clip = viewModel.selectedClip {
                     VStack(spacing: 4) {
+                        Text("Trim In \(String(format: "%.1fs", clip.trimStart))")
+                            .font(.caption2)
+                            .foregroundColor(.white)
+                        Slider(
+                            value: Binding(
+                                get: { clip.trimStart },
+                                set: { val in
+                                    viewModel.updateSelectedClip {
+                                        $0.trimStart = min(val, $0.trimEnd - 0.3)
+                                    }
+                                }
+                            ),
+                            in: 0...max(0.5, clip.sourceDuration - 0.3)
+                        )
+                        .frame(width: 100)
+                    }
+                    VStack(spacing: 4) {
+                        Text("Trim Out \(String(format: "%.1fs", clip.trimEnd))")
+                            .font(.caption2)
+                            .foregroundColor(.white)
+                        Slider(
+                            value: Binding(
+                                get: { clip.trimEnd },
+                                set: { val in
+                                    viewModel.updateSelectedClip {
+                                        $0.trimEnd = max(val, $0.trimStart + 0.3)
+                                    }
+                                }
+                            ),
+                            in: 0.3...max(0.5, clip.sourceDuration)
+                        )
+                        .frame(width: 100)
+                    }
+                    VStack(spacing: 4) {
                         Text("Speed \(String(format: "%.2fx", clip.speed))")
                             .font(.caption2)
                             .foregroundColor(.white)
@@ -49,7 +84,7 @@ struct ToolPanels: View {
                             in: 0.25...4.0,
                             step: 0.25
                         )
-                        .frame(width: 110)
+                        .frame(width: 100)
                     }
                     toolButton(clip.isMuted ? "Unmute" : "Mute", icon: clip.isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill") {
                         viewModel.updateSelectedClip { $0.isMuted.toggle() }
@@ -118,6 +153,20 @@ struct ToolPanels: View {
                         )
                         .frame(width: 100)
                     }
+                    VStack(spacing: 4) {
+                        Text("Fade Out \(String(format: "%.1fs", clip.fadeOutDuration))")
+                            .font(.caption2)
+                            .foregroundColor(.white)
+                        Slider(
+                            value: Binding(
+                                get: { clip.fadeOutDuration },
+                                set: { val in viewModel.updateSelectedClip { $0.fadeOutDuration = val } }
+                            ),
+                            in: 0...3.0,
+                            step: 0.5
+                        )
+                        .frame(width: 100)
+                    }
                 }
             }
             .padding(.horizontal, 16)
@@ -137,7 +186,7 @@ struct ToolPanels: View {
                         }
                     ))
                     .textFieldStyle(.roundedBorder)
-                    .frame(maxWidth: 160)
+                    .frame(maxWidth: 150)
 
                     Menu {
                         ForEach(TextFontStyle.allCases) { style in
@@ -174,6 +223,35 @@ struct ToolPanels: View {
                     }
                 }
                 .padding(.horizontal, 12)
+
+                HStack(spacing: 12) {
+                    Text("Size \(Int(selected.fontSize))")
+                        .font(.caption2)
+                        .foregroundColor(.gray)
+                    Slider(value: Binding(
+                        get: { selected.fontSize },
+                        set: { v in
+                            var updated = selected
+                            updated.fontSize = v
+                            viewModel.updateTextOverlay(updated)
+                        }
+                    ), in: 20...72)
+                    .frame(width: 100)
+
+                    Text("Dur \(String(format: "%.1fs", selected.duration))")
+                        .font(.caption2)
+                        .foregroundColor(.gray)
+                    Slider(value: Binding(
+                        get: { selected.duration },
+                        set: { v in
+                            var updated = selected
+                            updated.duration = v
+                            viewModel.updateTextOverlay(updated)
+                        }
+                    ), in: 0.5...max(1.0, viewModel.project.totalDuration))
+                    .frame(width: 100)
+                }
+                .padding(.horizontal, 12)
             } else {
                 Button {
                     viewModel.addTextOverlay("VcCut Pro")
@@ -183,6 +261,33 @@ struct ToolPanels: View {
                         .foregroundColor(Color(hex: "#00F0FF"))
                 }
             }
+        }
+    }
+
+    private var effectsPanel: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 12) {
+                ForEach(VideoEffectPreset.allCases) { fx in
+                    let isSelected = viewModel.selectedClip?.effect == fx
+                    Button {
+                        viewModel.updateSelectedClip { $0.effect = fx }
+                    } label: {
+                        VStack(spacing: 4) {
+                            RoundedRectangle(cornerRadius: 8)
+                                .fill(isSelected ? Color(hex: "#A29BFE") : Color(hex: "#252535"))
+                                .frame(width: 56, height: 52)
+                                .overlay(
+                                    Image(systemName: fx == .none ? "nosign" : "sparkles")
+                                        .foregroundColor(isSelected ? .black : .white)
+                                )
+                            Text(fx.rawValue)
+                                .font(.caption2)
+                                .foregroundColor(.white)
+                        }
+                    }
+                }
+            }
+            .padding(.horizontal, 16)
         }
     }
 
@@ -300,21 +405,34 @@ struct ToolPanels: View {
     }
 
     private var stickersPanel: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 14) {
-                ForEach(["🔥", "✨", "🎬", "❤️", "🚀", "💥", "🎵", "⭐️", "😂", "👑"], id: \.self) { emoji in
-                    Button {
-                        viewModel.addSticker(emoji)
-                    } label: {
-                        Text(emoji)
-                            .font(.system(size: 32))
-                            .padding(8)
-                            .background(Color(hex: "#252535"))
-                            .clipShape(RoundedRectangle(cornerRadius: 10))
+        VStack(spacing: 6) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 14) {
+                    ForEach(["🔥", "✨", "🎬", "❤️", "🚀", "💥", "🎵", "⭐️", "😂", "👑"], id: \.self) { emoji in
+                        Button {
+                            viewModel.addSticker(emoji)
+                        } label: {
+                            Text(emoji)
+                                .font(.system(size: 30))
+                                .padding(6)
+                                .background(Color(hex: "#252535"))
+                                .clipShape(RoundedRectangle(cornerRadius: 10))
+                        }
                     }
                 }
+                .padding(.horizontal, 16)
             }
-            .padding(.horizontal, 16)
+            if let selected = viewModel.selectedStickerOverlay {
+                HStack {
+                    Text("Selected: \(selected.symbol) (Drag or pinch on video)")
+                        .font(.caption2)
+                        .foregroundColor(.gray)
+                    Button("Delete", role: .destructive) {
+                        viewModel.deleteSticker(selected.id)
+                    }
+                    .font(.caption2.bold())
+                }
+            }
         }
     }
 
