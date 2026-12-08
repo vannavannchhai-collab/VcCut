@@ -22,10 +22,25 @@ struct EditorView: View {
                 ToolPanels(viewModel: viewModel)
                 bottomTabBar
             }
+
+            if viewModel.isGeneratingCaptions {
+                Color.black.opacity(0.6).ignoresSafeArea()
+                ProgressView("Generating Auto Captions...")
+                    .padding(24)
+                    .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16))
+            }
         }
         .navigationBarBackButtonHidden(true)
         .onDisappear {
             viewModel.cleanup()
+        }
+        .alert("VcCut", isPresented: Binding(
+            get: { viewModel.statusBanner != nil },
+            set: { if !$0 { viewModel.statusBanner = nil } }
+        )) {
+            Button("OK") { viewModel.statusBanner = nil }
+        } message: {
+            Text(viewModel.statusBanner ?? "")
         }
         .sheet(isPresented: $viewModel.showExportSheet) {
             ExportView(project: viewModel.project, resolution: exportResolution, fps: exportFPS)
