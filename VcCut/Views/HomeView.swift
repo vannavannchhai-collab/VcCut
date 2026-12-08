@@ -9,6 +9,8 @@ struct HomeView: View {
     @State private var isImporting = false
     @State private var renamingProject: VideoProject?
     @State private var renameText = ""
+    @State private var pendingAspect: AspectRatioPreset = .portrait9x16
+    @State private var pendingFrame: CanvasFrameStyle = .none
 
     var body: some View {
         NavigationStack {
@@ -16,10 +18,10 @@ struct HomeView: View {
                 Color(hex: "#0D0D12").ignoresSafeArea()
 
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 24) {
+                    VStack(alignment: .leading, spacing: 22) {
                         headerBar
                         newProjectHeroCard
-                        quickToolsStrip
+                        templatesStrip
                         projectsSection
                     }
                     .padding(.horizontal, 18)
@@ -74,7 +76,7 @@ struct HomeView: View {
                     .foregroundColor(.white)
             }
             Spacer()
-            Text("PRO STUDIO")
+            Text("PRO v6")
                 .font(.caption2.bold())
                 .padding(.horizontal, 10)
                 .padding(.vertical, 5)
@@ -98,7 +100,7 @@ struct HomeView: View {
                 Text("New Project")
                     .font(.title3.bold())
                     .foregroundColor(.black)
-                Text("AI Cutout • Auto Captions • Effects • 4K 60fps")
+                Text("AI Cutout • GreenKey • 18 Effects • Waveform • 4K")
                     .font(.caption)
                     .foregroundColor(.black.opacity(0.75))
             }
@@ -119,30 +121,45 @@ struct HomeView: View {
         }
     }
 
-    private var quickToolsStrip: some View {
-        HStack(spacing: 12) {
-            quickTile(icon: "person.crop.rectangle", title: "AI Cutout", color: "#A29BFE")
-            quickTile(icon: "captions.bubble", title: "Auto Cap", color: "#55EFC4")
-            quickTile(icon: "mic.fill", title: "Voiceover", color: "#FD79A8")
-            quickTile(icon: "sparkles", title: "Effects", color: "#FFEAA7")
+    private var templatesStrip: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Quick Templates")
+                .font(.subheadline.bold())
+                .foregroundColor(.white.opacity(0.9))
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 12) {
+                    templateBtn("TikTok 9:16", icon: "iphone", ratio: .portrait9x16, frame: .none, color: "#00F0FF")
+                    templateBtn("YouTube 16:9", icon: "play.rectangle.fill", ratio: .landscape16x9, frame: .none, color: "#FF7675")
+                    templateBtn("Cinema Film", icon: "film", ratio: .landscape16x9, frame: .cinema, color: "#FFEAA7")
+                    templateBtn("Polaroid 1:1", icon: "photo.artframe", ratio: .square1x1, frame: .polaroid, color: "#A29BFE")
+                }
+            }
         }
     }
 
-    private func quickTile(icon: String, title: String, color: String) -> some View {
-        VStack(spacing: 8) {
-            RoundedRectangle(cornerRadius: 14)
-                .fill(Color(hex: "#191922"))
-                .frame(height: 54)
-                .overlay(
-                    Image(systemName: icon)
-                        .font(.title3)
-                        .foregroundColor(Color(hex: color))
-                )
-            Text(title)
-                .font(.caption2.weight(.medium))
-                .foregroundColor(.white.opacity(0.85))
+    private func templateBtn(_ title: String, icon: String, ratio: AspectRatioPreset, frame: CanvasFrameStyle, color: String) -> some View {
+        let isSelected = pendingAspect == ratio && pendingFrame == frame
+        return Button {
+            pendingAspect = ratio
+            pendingFrame = frame
+        } label: {
+            HStack(spacing: 8) {
+                Image(systemName: icon)
+                    .foregroundColor(Color(hex: color))
+                Text(title)
+                    .font(.caption.bold())
+                    .foregroundColor(.white)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+            .background(isSelected ? Color(hex: "#2B2B3D") : Color(hex: "#191922"))
+            .clipShape(RoundedRectangle(cornerRadius: 12))
+            .overlay(
+                RoundedRectangle(cornerRadius: 12)
+                    .stroke(isSelected ? Color(hex: color) : Color.clear, lineWidth: 1.5)
+            )
         }
-        .frame(maxWidth: .infinity)
     }
 
     private var projectsSection: some View {
@@ -216,7 +233,7 @@ struct HomeView: View {
         selectedItems = []
         isImporting = false
         if !clips.isEmpty {
-            activeProject = store.createNewProject(with: clips)
+            activeProject = store.createNewProject(with: clips, aspectRatio: pendingAspect, frameStyle: pendingFrame)
         }
     }
 }
