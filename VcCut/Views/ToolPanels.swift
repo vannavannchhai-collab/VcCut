@@ -2,52 +2,49 @@ import SwiftUI
 
 struct ToolPanels: View {
     @ObservedObject var viewModel: EditorViewModel
+    @StateObject private var recorder = VoiceoverRecorder()
 
     var body: some View {
         Group {
             switch viewModel.activeToolTab {
-            case .edit:
-                editPanel
-            case .audio:
-                audioPanel
-            case .text:
-                textPanel
-            case .filters:
-                filtersPanel
-            case .ratio:
-                ratioPanel
-            case .stickers:
-                stickersPanel
+            case .edit: editPanel
+            case .audio: audioPanel
+            case .text: textPanel
+            case .filters: filtersPanel
+            case .adjust: adjustPanel
+            case .canvas: canvasPanel
+            case .stickers: stickersPanel
             }
         }
-        .frame(height: 112)
+        .frame(height: 118)
         .frame(maxWidth: .infinity)
         .background(Color(hex: "#161620"))
     }
 
     private var editPanel: some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 18) {
-                toolButton("Split", icon: "scissors") {
-                    viewModel.splitSelectedClipAtPlayhead()
+            HStack(spacing: 16) {
+                toolButton("Split", icon: "scissors") { viewModel.splitSelectedClipAtPlayhead() }
+                toolButton("Duplicate", icon: "plus.square.on.square") { viewModel.duplicateSelectedClip() }
+                toolButton("Rotate", icon: "rotate.right") {
+                    viewModel.updateSelectedClip { $0.rotationDegrees = ($0.rotationDegrees + 90) % 360 }
                 }
-                toolButton("Duplicate", icon: "plus.square.on.square") {
-                    viewModel.duplicateSelectedClip()
+                toolButton("Mirror", icon: "arrow.left.and.right.righttriangle.left.righttriangle.right") {
+                    viewModel.updateSelectedClip { $0.isFlippedHorizontal.toggle() }
                 }
-                toolButton("Delete", icon: "trash") {
-                    viewModel.deleteSelectedClip()
-                }
+                toolButton("Move <", icon: "arrow.left") { viewModel.moveSelectedClip(offset: -1) }
+                toolButton("Move >", icon: "arrow.right") { viewModel.moveSelectedClip(offset: 1) }
+                toolButton("Delete", icon: "trash") { viewModel.deleteSelectedClip() }
+
                 if let clip = viewModel.selectedClip {
                     VStack(spacing: 4) {
-                        Text("Speed \(String(format: "%.1fx", clip.speed))")
+                        Text("Speed \(String(format: "%.2fx", clip.speed))")
                             .font(.caption2)
                             .foregroundColor(.white)
                         Slider(
                             value: Binding(
                                 get: { clip.speed },
-                                set: { val in
-                                    viewModel.updateSelectedClip { $0.speed = val }
-                                }
+                                set: { val in viewModel.updateSelectedClip { $0.speed = val } }
                             ),
                             in: 0.25...4.0,
                             step: 0.25
@@ -64,34 +61,73 @@ struct ToolPanels: View {
     }
 
     private var audioPanel: some View {
-        VStack(spacing: 8) {
-            if let clip = viewModel.selectedClip {
-                HStack {
-                    Text("Clip Volume: \(Int(clip.volume * 100))%")
-                        .font(.caption)
-                        .foregroundColor(.white)
-                    Slider(
-                        value: Binding(
-                            get: { Double(clip.volume) },
-                            set: { val in
-                                viewModel.updateSelectedClip { $0.volume = Float(val) }
-                            }
-                        ),
-                        in: 0...1
-                    )
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 16) {
+                toolButton("Import Music", icon: "music.note.list") {
+                    viewModel.showAudioImporter = true
                 }
-                .padding(.horizontal, 20)
+
+                Button {
+                    if recorder.isRecording {
+                        if let res = recorder.stopRecording() {
+                            viewModel.addAudioClip(title: "Voiceover", fileName: res.fileName, duration: res.duration, isVoiceover: true)
+                        }
+                    } else {
+                        let name = "vo_\(UUID().uuidString.prefix(6)).m4a"
+                        let url = viewModel.store.mediaURL(for: name)
+                        recorder.startRecording(to: url, fileName: name)
+                    }
+                } label: {
+                    VStack(spacing: 6) {
+                        Image(systemName: recorder.isRecording ? "stop.circle.fill" : "mic.fill")
+                            .font(.system(size: 18))
+                            .frame(width: 40, height: 40)
+                            .background(recorder.isRecording ? Color.red : Color(hex: "#252535"))
+                            .clipShape(RoundedRectangle(cornerRadius: 10))
+                        Text(recorder.isRecording ? String(format: "%.1fs", recorder.recordingDuration) : "Record")
+                            .font(.caption2)
+                    }
+                    .foregroundColor(.white)
+                }
+
+                if let clip = viewModel.selectedClip {
+                    VStack(spacing: 4) {
+                        Text("Volume \(Int(clip.volume * 100))%")
+                            .font(.caption2)
+                            .foregroundColor(.white)
+                        Slider(
+                            value: Binding(
+                                get: { Double(clip.volume) },
+                                set: { val in viewModel.updateSelectedClip { $0.volume = Float(val) } }
+                            ),
+                            in: 0...1
+                        )
+                        .frame(width: 110)
+                    }
+                    VStack(spacing: 4) {
+                        Text("Fade In \(String(format: "%.1fs", clip.fadeInDuration))")
+                            .font(.caption2)
+                            .foregroundColor(.white)
+                        Slider(
+                            value: Binding(
+                                get: { clip.fadeInDuration },
+                                set: { val in viewModel.updateSelectedClip { $0.fadeInDuration = val } }
+                            ),
+                            in: 0...3.0,
+                            step: 0.5
+                        )
+                        .frame(width: 100)
+                    }
+                }
             }
-            Text("Tap + on timeline or import audio tracks to layer music")
-                .font(.caption2)
-                .foregroundColor(.gray)
+            .padding(.horizontal, 16)
         }
     }
 
     private var textPanel: some View {
         VStack(spacing: 8) {
             if let selected = viewModel.selectedTextOverlay {
-                HStack(spacing: 10) {
+                HStack(spacing: 8) {
                     TextField("Overlay text", text: Binding(
                         get: { selected.text },
                         set: { newText in
@@ -101,7 +137,35 @@ struct ToolPanels: View {
                         }
                     ))
                     .textFieldStyle(.roundedBorder)
-                    .frame(maxWidth: 200)
+                    .frame(maxWidth: 160)
+
+                    Menu {
+                        ForEach(TextFontStyle.allCases) { style in
+                            Button(style.rawValue) {
+                                var updated = selected
+                                updated.fontStyle = style
+                                viewModel.updateTextOverlay(updated)
+                            }
+                        }
+                    } label: {
+                        Text(selected.fontStyle.rawValue)
+                            .font(.caption.bold())
+                            .padding(6)
+                            .background(Color(hex: "#252535"))
+                            .cornerRadius(6)
+                    }
+
+                    ForEach(["#FFFFFF", "#00F0FF", "#FFEAA7", "#FF7675"], id: \.self) { hex in
+                        Circle()
+                            .fill(Color(hex: hex))
+                            .frame(width: 20, height: 20)
+                            .overlay(Circle().stroke(.white, lineWidth: selected.colorHex == hex ? 2 : 0))
+                            .onTapGesture {
+                                var updated = selected
+                                updated.colorHex = hex
+                                viewModel.updateTextOverlay(updated)
+                            }
+                    }
 
                     Button(role: .destructive) {
                         viewModel.deleteTextOverlay(selected.id)
@@ -109,10 +173,10 @@ struct ToolPanels: View {
                         Image(systemName: "trash")
                     }
                 }
-                .padding(.horizontal, 16)
+                .padding(.horizontal, 12)
             } else {
                 Button {
-                    viewModel.addTextOverlay("VcCut Edit")
+                    viewModel.addTextOverlay("VcCut Pro")
                 } label: {
                     Label("Add Text at Playhead", systemImage: "plus.circle.fill")
                         .font(.subheadline.bold())
@@ -135,7 +199,7 @@ struct ToolPanels: View {
                                 .fill(isSelected ? Color(hex: "#00F0FF") : Color(hex: "#252535"))
                                 .frame(width: 52, height: 52)
                                 .overlay(
-                                    Text(String(preset.rawValue.prefix(2)))
+                                    Text(String(preset.rawValue.prefix(3)))
                                         .font(.caption.bold())
                                         .foregroundColor(isSelected ? .black : .white)
                                 )
@@ -150,20 +214,86 @@ struct ToolPanels: View {
         }
     }
 
-    private var ratioPanel: some View {
-        HStack(spacing: 14) {
-            ForEach(AspectRatioPreset.allCases) { preset in
-                let active = viewModel.project.aspectRatio == preset
-                Button {
-                    viewModel.setAspectRatio(preset)
-                } label: {
-                    Text(preset.rawValue)
-                        .font(.caption.bold())
-                        .foregroundColor(active ? .black : .white)
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 10)
-                        .background(active ? Color(hex: "#00F0FF") : Color(hex: "#252535"))
-                        .clipShape(RoundedRectangle(cornerRadius: 8))
+    private var adjustPanel: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 18) {
+                if let clip = viewModel.selectedClip {
+                    adjustSlider("Brightness", value: Binding(
+                        get: { clip.adjustment.brightness },
+                        set: { v in viewModel.updateSelectedClip { $0.adjustment.brightness = v } }
+                    ), range: -0.4...0.4)
+
+                    adjustSlider("Contrast", value: Binding(
+                        get: { clip.adjustment.contrast },
+                        set: { v in viewModel.updateSelectedClip { $0.adjustment.contrast = v } }
+                    ), range: 0.5...1.6)
+
+                    adjustSlider("Saturation", value: Binding(
+                        get: { clip.adjustment.saturation },
+                        set: { v in viewModel.updateSelectedClip { $0.adjustment.saturation = v } }
+                    ), range: 0.0...2.0)
+
+                    adjustSlider("Exposure", value: Binding(
+                        get: { clip.adjustment.exposure },
+                        set: { v in viewModel.updateSelectedClip { $0.adjustment.exposure = v } }
+                    ), range: -1.5...1.5)
+
+                    adjustSlider("Vignette", value: Binding(
+                        get: { clip.adjustment.vignette },
+                        set: { v in viewModel.updateSelectedClip { $0.adjustment.vignette = v } }
+                    ), range: 0.0...2.0)
+                }
+            }
+            .padding(.horizontal, 16)
+        }
+    }
+
+    private func adjustSlider(_ title: String, value: Binding<Double>, range: ClosedRange<Double>) -> some View {
+        VStack(spacing: 4) {
+            Text(title)
+                .font(.caption2)
+                .foregroundColor(.white)
+            Slider(value: value, in: range)
+                .frame(width: 100)
+        }
+    }
+
+    private var canvasPanel: some View {
+        VStack(spacing: 10) {
+            HStack(spacing: 10) {
+                ForEach(AspectRatioPreset.allCases) { preset in
+                    let active = viewModel.project.aspectRatio == preset
+                    Button {
+                        viewModel.setAspectRatio(preset)
+                    } label: {
+                        Text(preset.rawValue)
+                            .font(.caption.bold())
+                            .foregroundColor(active ? .black : .white)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 7)
+                            .background(active ? Color(hex: "#00F0FF") : Color(hex: "#252535"))
+                            .clipShape(RoundedRectangle(cornerRadius: 8))
+                    }
+                }
+            }
+
+            HStack(spacing: 10) {
+                Text("BG:")
+                    .font(.caption2)
+                    .foregroundColor(.gray)
+                ForEach(CanvasBackgroundStyle.allCases) { bg in
+                    let active = viewModel.project.backgroundStyle == bg
+                    Button {
+                        viewModel.setBackgroundStyle(bg)
+                    } label: {
+                        Text(bg.rawValue)
+                            .font(.caption2.bold())
+                            .foregroundColor(active ? .black : .white)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .background(active ? Color(hex: "#A29BFE") : Color(hex: "#252535"))
+                            .clipShape(Capsule())
+                    }
                 }
             }
         }
@@ -171,8 +301,8 @@ struct ToolPanels: View {
 
     private var stickersPanel: some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 16) {
-                ForEach(["🔥", "✨", "🎬", "❤️", "🚀", "💥", "🎵", "⭐️"], id: \.self) { emoji in
+            HStack(spacing: 14) {
+                ForEach(["🔥", "✨", "🎬", "❤️", "🚀", "💥", "🎵", "⭐️", "😂", "👑"], id: \.self) { emoji in
                     Button {
                         viewModel.addSticker(emoji)
                     } label: {
