@@ -2,7 +2,7 @@ import Foundation
 import SwiftUI
 import CoreMedia
 
-enum AspectRatioPreset: String, CaseIterable, Codable, Identifiable {
+enum AspectRatioPreset: String, CaseIterable, Codable, Identifiable, Hashable {
     case portrait9x16 = "9:16"
     case landscape16x9 = "16:9"
     case square1x1 = "1:1"
@@ -29,7 +29,15 @@ enum AspectRatioPreset: String, CaseIterable, Codable, Identifiable {
     }
 }
 
-enum FilterPreset: String, CaseIterable, Codable, Identifiable {
+enum CanvasBackgroundStyle: String, CaseIterable, Codable, Identifiable, Hashable {
+    case black = "Black"
+    case blur = "Blur"
+    case white = "White"
+
+    var id: String { rawValue }
+}
+
+enum FilterPreset: String, CaseIterable, Codable, Identifiable, Hashable {
     case none = "Original"
     case vivid = "Vivid"
     case cinematic = "Cinematic"
@@ -53,12 +61,49 @@ enum FilterPreset: String, CaseIterable, Codable, Identifiable {
     }
 }
 
+enum TransitionType: String, CaseIterable, Codable, Identifiable, Hashable {
+    case none = "None"
+    case dissolve = "Dissolve"
+    case flash = "Flash"
+    case zoom = "Zoom"
+
+    var id: String { rawValue }
+}
+
+enum OverlayAnimation: String, CaseIterable, Codable, Identifiable, Hashable {
+    case none = "None"
+    case fade = "Fade"
+    case pop = "Pop"
+    case slideUp = "Slide"
+
+    var id: String { rawValue }
+}
+
+enum TextFontStyle: String, CaseIterable, Codable, Identifiable, Hashable {
+    case modern = "Modern"
+    case classic = "Classic"
+    case mono = "Typewriter"
+    case rounded = "Rounded"
+
+    var id: String { rawValue }
+
+    var design: Font.Design {
+        switch self {
+        case .modern: return .default
+        case .classic: return .serif
+        case .mono: return .monospaced
+        case .rounded: return .rounded
+        }
+    }
+}
+
 enum EditorToolTab: String, CaseIterable, Identifiable {
     case edit = "Edit"
     case audio = "Audio"
     case text = "Text"
     case filters = "Filters"
-    case ratio = "Ratio"
+    case adjust = "Adjust"
+    case canvas = "Canvas"
     case stickers = "Stickers"
 
     var id: String { rawValue }
@@ -69,16 +114,19 @@ enum EditorToolTab: String, CaseIterable, Identifiable {
         case .audio: return "music.note"
         case .text: return "textformat"
         case .filters: return "camera.filters"
-        case .ratio: return "aspectratio"
+        case .adjust: return "slider.horizontal.3"
+        case .canvas: return "aspectratio"
         case .stickers: return "face.smiling"
         }
     }
 }
 
 struct ColorAdjustment: Codable, Hashable {
-    var brightness: Double = 0.0   // -0.5 to 0.5
-    var contrast: Double = 1.0     // 0.5 to 1.5
+    var brightness: Double = 0.0   // -0.4 to 0.4
+    var contrast: Double = 1.0     // 0.5 to 1.6
     var saturation: Double = 1.0   // 0.0 to 2.0
+    var exposure: Double = 0.0     // -1.5 to 1.5
+    var vignette: Double = 0.0     // 0.0 to 2.0
 }
 
 struct TrackClip: Identifiable, Codable, Hashable {
@@ -91,8 +139,14 @@ struct TrackClip: Identifiable, Codable, Hashable {
     var speed: Double = 1.0
     var volume: Float = 1.0
     var isMuted: Bool = false
+    var fadeInDuration: Double = 0.0
+    var fadeOutDuration: Double = 0.0
+    var rotationDegrees: Int = 0
+    var isFlippedHorizontal: Bool = false
     var filter: FilterPreset = .none
     var adjustment: ColorAdjustment = ColorAdjustment()
+    var transitionOut: TransitionType = .none
+    var transitionDuration: Double = 0.5
 
     var effectiveDuration: Double {
         max(0.2, (trimEnd - trimStart) / max(0.1, speed))
@@ -105,7 +159,8 @@ struct AudioClip: Identifiable, Codable, Hashable {
     var fileName: String
     var startTime: Double
     var duration: Double
-    var volume: Float = 0.8
+    var volume: Float = 0.85
+    var isVoiceover: Bool = false
 }
 
 struct TextOverlay: Identifiable, Codable, Hashable {
@@ -113,11 +168,13 @@ struct TextOverlay: Identifiable, Codable, Hashable {
     var text: String
     var startTime: Double
     var duration: Double = 3.0
-    var positionX: Double = 0.5   // normalized 0..1
-    var positionY: Double = 0.5   // normalized 0..1
+    var positionX: Double = 0.5
+    var positionY: Double = 0.5
     var fontSize: Double = 34.0
+    var fontStyle: TextFontStyle = .modern
     var colorHex: String = "#FFFFFF"
     var backgroundHex: String? = "#000000"
+    var animation: OverlayAnimation = .fade
 }
 
 struct StickerOverlay: Identifiable, Codable, Hashable {
@@ -136,6 +193,7 @@ struct VideoProject: Identifiable, Codable, Hashable {
     var createdAt: Date = Date()
     var updatedAt: Date = Date()
     var aspectRatio: AspectRatioPreset = .portrait9x16
+    var backgroundStyle: CanvasBackgroundStyle = .black
     var clips: [TrackClip] = []
     var audioClips: [AudioClip] = []
     var textOverlays: [TextOverlay] = []
