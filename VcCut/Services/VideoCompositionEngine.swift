@@ -70,6 +70,16 @@ final class VideoCompositionEngine: @unchecked Sendable {
                     let params = AVMutableAudioMixInputParameters(track: audioTrack)
                     let vol: Float = clip.isMuted ? 0.0 : clip.volume
                     params.setVolume(vol, at: currentCursor)
+
+                    if !clip.isMuted && clip.fadeInDuration > 0.05 {
+                        let fadeInEnd = CMTimeAdd(currentCursor, CMTime(seconds: min(clip.fadeInDuration, clip.effectiveDuration / 2), preferredTimescale: 600))
+                        params.setVolumeRamp(fromStartVolume: 0, toEndVolume: vol, timeRange: CMTimeRange(start: currentCursor, end: fadeInEnd))
+                    }
+                    if !clip.isMuted && clip.fadeOutDuration > 0.05 {
+                        let clipEnd = CMTimeAdd(currentCursor, scaledDuration)
+                        let fadeOutStart = CMTimeSubtract(clipEnd, CMTime(seconds: min(clip.fadeOutDuration, clip.effectiveDuration / 2), preferredTimescale: 600))
+                        params.setVolumeRamp(fromStartVolume: vol, toEndVolume: 0, timeRange: CMTimeRange(start: fadeOutStart, end: clipEnd))
+                    }
                     audioInputParams.append(params)
                 }
 
@@ -79,13 +89,14 @@ final class VideoCompositionEngine: @unchecked Sendable {
             }
         }
 
-        // Mix external audio tracks
+        // Mix external audio & voiceover tracks
         for extraAudio in project.audioClips {
             let url = mediaURLProvider(extraAudio.fileName)
             let asset = AVURLAsset(url: url)
             if let sourceAudio = try await asset.loadTracks(withMediaType: .audio).first,
                let bgTrack = composition.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid) {
-                let dur = CMTime(seconds: min(extraAudio.duration, max(0.1, project.totalDuration - extraAudio.startTime)), preferredTimescale: 600)
+                let available = max(0.1, project.totalDuration - extraAudio.startTime)
+                let dur = CMTime(seconds: min(extraAudio.duration, available), preferredTimescale: 600)
                 let range = CMTimeRange(start: .zero, duration: dur)
                 let insertAt = CMTime(seconds: extraAudio.startTime, preferredTimescale: 600)
                 try? bgTrack.insertTimeRange(range, of: sourceAudio, at: insertAt)
@@ -100,30 +111,95 @@ final class VideoCompositionEngine: @unchecked Sendable {
             width: baseSize.width * exportResolution.scaleFactor,
             height: baseSize.height * exportResolution.scaleFactor
         )
+        let bgStyle = project.backgroundStyle
 
         let videoComposition = AVMutableVideoComposition(asset: composition) { request in
             var outputImage = request.sourceImage.clampedToExtent()
             let requestTime = request.compositionTime
 
-            if let matched = clipMetadataRanges.first(where: { $0.0.containsTime(requestTime) })?.1 {
+            let matchedEntry = clipMetadataRanges.first(where: { $0.0.containsTime(requestTime) })
+            if let matched = matchedEntry?.1 {
                 outputImage = self.applyFilters(to: outputImage, clip: matched)
+
+                // Orientation: rotation + flip
+                if matched.rotationDegrees != 0 || matched.isFlippedHorizontal {
+                    let extent = request.sourceImage.extent
+                    let cx = extent.midX
+                    let cy = extent.midY
+                    var t = CGAffineTransform(translationX: cx, y: cy)
+                    if matched.rotationDegrees != 0 {
+                        t = t.rotated(by: CGFloat(matched.rotationDegrees) * .pi / 180.0)
+                    }
+                    if matched.isFlippedHorizontal {
+                        t = t.scaledBy(x: -1, y: 1)
+                    }
+                    t = t.translatedBy(x: -cx, y: -cy)
+                    outputImage = outputImage.transformed(by: t)
+                }
             }
 
-            // Fit into target renderSize
-            let sourceExtent = request.sourceImage.extent
+            let sourceExtent = outputImage.extent.isInfinite ? request.sourceImage.extent : outputImage.extent
             let scaleX = renderSize.width / max(1, sourceExtent.width)
             let scaleY = renderSize.height / max(1, sourceExtent.height)
-            let scale = min(scaleX, scaleY)
-            let tx = (renderSize.width - sourceExtent.width * scale) / 2.0
-            let ty = (renderSize.height - sourceExtent.height * scale) / 2.0
+            let fitScale = min(scaleX, scaleY)
+            let tx = (renderSize.width - sourceExtent.width * fitScale) / 2.0
+            let ty = (renderSize.height - sourceExtent.height * fitScale) / 2.0
 
-            let transform = CGAffineTransform(translationX: -sourceExtent.origin.x, y: -sourceExtent.origin.y)
-                .scaledBy(x: scale, y: scale)
-                .translatedBy(x: tx / scale, y: ty / scale)
+            let fgTransform = CGAffineTransform(translationX: -sourceExtent.origin.x, y: -sourceExtent.origin.y)
+                .scaledBy(x: fitScale, y: fitScale)
+                .translatedBy(x: tx / fitScale, y: ty / fitScale)
+            var foreground = outputImage.transformed(by: fgTransform)
 
-            let scaled = outputImage.transformed(by: transform)
-            let bg = CIImage(color: .black).cropped(to: CGRect(origin: .zero, size: renderSize))
-            let composited = scaled.composited(over: bg).cropped(to: CGRect(origin: .zero, size: renderSize))
+            // Transition effect near end of clip
+            if let (range, clip) = matchedEntry, clip.transitionOut != .none {
+                let remaining = CMTimeSubtract(range.end, requestTime).seconds
+                if remaining >= 0 && remaining <= clip.transitionDuration {
+                    let progress = max(0, min(1, remaining / max(0.05, clip.transitionDuration)))
+                    switch clip.transitionOut {
+                    case .dissolve:
+                        if let fadeFilter = CIFilter(name: "CIColorMatrix") {
+                            fadeFilter.setValue(foreground, forKey: kCIInputImageKey)
+                            fadeFilter.setValue(CIVector(x: 0, y: 0, z: 0, w: CGFloat(progress)), forKey: "inputAVector")
+                            foreground = fadeFilter.outputImage ?? foreground
+                        }
+                    case .flash:
+                        let whiteAlpha = CGFloat(1.0 - progress) * 0.9
+                        let flashImg = CIImage(color: CIColor(red: 1, green: 1, blue: 1, alpha: whiteAlpha))
+                            .cropped(to: CGRect(origin: .zero, size: renderSize))
+                        foreground = flashImg.composited(over: foreground)
+                    case .zoom:
+                        let zoomScale = 1.0 + (1.0 - progress) * 0.25
+                        let cx = renderSize.width / 2
+                        let cy = renderSize.height / 2
+                        let zt = CGAffineTransform(translationX: cx, y: cy)
+                            .scaledBy(x: zoomScale, y: zoomScale)
+                            .translatedBy(x: -cx, y: -cy)
+                        foreground = foreground.transformed(by: zt)
+                    case .none:
+                        break
+                    }
+                }
+            }
+
+            // Canvas Background
+            let bgImage: CIImage
+            switch bgStyle {
+            case .black:
+                bgImage = CIImage(color: .black).cropped(to: CGRect(origin: .zero, size: renderSize))
+            case .white:
+                bgImage = CIImage(color: .white).cropped(to: CGRect(origin: .zero, size: renderSize))
+            case .blur:
+                let fillScale = max(scaleX, scaleY)
+                let btx = (renderSize.width - sourceExtent.width * fillScale) / 2.0
+                let bty = (renderSize.height - sourceExtent.height * fillScale) / 2.0
+                let bgTransform = CGAffineTransform(translationX: -sourceExtent.origin.x, y: -sourceExtent.origin.y)
+                    .scaledBy(x: fillScale, y: fillScale)
+                    .translatedBy(x: btx / fillScale, y: bty / fillScale)
+                let stretched = outputImage.transformed(by: bgTransform).clampedToExtent()
+                bgImage = stretched.applyingGaussianBlur(sigma: 24).cropped(to: CGRect(origin: .zero, size: renderSize))
+            }
+
+            let composited = foreground.composited(over: bgImage).cropped(to: CGRect(origin: .zero, size: renderSize))
             request.finish(with: composited, context: self.ciContext)
         }
         videoComposition.renderSize = renderSize
@@ -143,17 +219,15 @@ final class VideoCompositionEngine: @unchecked Sendable {
                 textLayer.alignmentMode = .center
                 textLayer.foregroundColor = UIColor(Color(hex: overlay.colorHex)).cgColor
                 if let bgHex = overlay.backgroundHex {
-                    textLayer.backgroundColor = UIColor(Color(hex: bgHex)).withAlphaComponent(0.6).cgColor
-                    textLayer.cornerRadius = 8
+                    textLayer.backgroundColor = UIColor(Color(hex: bgHex)).withAlphaComponent(0.65).cgColor
+                    textLayer.cornerRadius = 10
                 }
-                let width = renderSize.width * 0.8
-                let height = CGFloat(overlay.fontSize * 1.8) * exportResolution.scaleFactor
+                let width = renderSize.width * 0.85
+                let height = CGFloat(overlay.fontSize * 1.9) * exportResolution.scaleFactor
                 let x = CGFloat(overlay.positionX) * renderSize.width - width / 2
                 let y = (1.0 - CGFloat(overlay.positionY)) * renderSize.height - height / 2
                 textLayer.frame = CGRect(x: x, y: y, width: width, height: height)
                 textLayer.opacity = 0
-                textLayer.beginTime = AVCoreAnimationBeginTimeAtZero + overlay.startTime
-                textLayer.duration = overlay.duration
 
                 let anim = CABasicAnimation(keyPath: "opacity")
                 anim.fromValue = 1.0
@@ -164,6 +238,29 @@ final class VideoCompositionEngine: @unchecked Sendable {
                 textLayer.add(anim, forKey: "show")
 
                 parentLayer.addSublayer(textLayer)
+            }
+
+            for sticker in project.stickers {
+                let stickerLayer = CATextLayer()
+                stickerLayer.string = sticker.symbol
+                let fontSize = CGFloat(64.0 * sticker.scale) * exportResolution.scaleFactor
+                stickerLayer.fontSize = fontSize
+                stickerLayer.alignmentMode = .center
+                let size = fontSize * 1.4
+                let x = CGFloat(sticker.positionX) * renderSize.width - size / 2
+                let y = (1.0 - CGFloat(sticker.positionY)) * renderSize.height - size / 2
+                stickerLayer.frame = CGRect(x: x, y: y, width: size, height: size)
+                stickerLayer.opacity = 0
+
+                let anim = CABasicAnimation(keyPath: "opacity")
+                anim.fromValue = 1.0
+                anim.toValue = 1.0
+                anim.beginTime = AVCoreAnimationBeginTimeAtZero + sticker.startTime
+                anim.duration = sticker.duration
+                anim.isRemovedOnCompletion = false
+                stickerLayer.add(anim, forKey: "showSticker")
+
+                parentLayer.addSublayer(stickerLayer)
             }
 
             videoComposition.animationTool = AVVideoCompositionCoreAnimationTool(
@@ -186,19 +283,28 @@ final class VideoCompositionEngine: @unchecked Sendable {
             controls.setValue(clip.adjustment.brightness, forKey: kCIInputBrightnessKey)
             controls.setValue(clip.adjustment.contrast, forKey: kCIInputContrastKey)
             controls.setValue(clip.adjustment.saturation, forKey: kCIInputSaturationKey)
-            if let out = controls.outputImage {
-                result = out
-            }
+            if let out = controls.outputImage { result = out }
+        }
+
+        if abs(clip.adjustment.exposure) > 0.02, let exp = CIFilter(name: "CIExposureAdjust") {
+            exp.setValue(result, forKey: kCIInputImageKey)
+            exp.setValue(clip.adjustment.exposure, forKey: kCIInputEVKey)
+            if let out = exp.outputImage { result = out }
+        }
+
+        if clip.adjustment.vignette > 0.05, let vig = CIFilter(name: "CIVignette") {
+            vig.setValue(result, forKey: kCIInputImageKey)
+            vig.setValue(clip.adjustment.vignette, forKey: kCIInputIntensityKey)
+            vig.setValue(1.5, forKey: kCIInputRadiusKey)
+            if let out = vig.outputImage { result = out }
         }
 
         if let filterName = clip.filter.ciFilterName, let fx = CIFilter(name: filterName) {
             fx.setValue(result, forKey: kCIInputImageKey)
             if filterName == "CIVibrance" {
-                fx.setValue(0.8, forKey: "inputAmount")
+                fx.setValue(0.85, forKey: "inputAmount")
             }
-            if let out = fx.outputImage {
-                result = out
-            }
+            if let out = fx.outputImage { result = out }
         }
         return result
     }
@@ -207,7 +313,7 @@ final class VideoCompositionEngine: @unchecked Sendable {
         _ project: VideoProject,
         resolution: ExportResolution,
         mediaURLProvider: (String) -> URL,
-        progressHandler: @escaping (Float) -> Void
+        progressHandler: @escaping @Sendable (Float) -> Void
     ) async throws -> URL {
         let (composition, videoComposition, audioMix) = try await buildComposition(
             for: project,
