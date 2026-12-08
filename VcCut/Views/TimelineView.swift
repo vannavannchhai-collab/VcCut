@@ -13,12 +13,11 @@ struct TimelineView: View {
 
                 ScrollView(.horizontal, showsIndicators: false) {
                     VStack(alignment: .leading, spacing: 8) {
-                        // Time ruler
                         timeRuler
 
-                        // Video Track
-                        HStack(spacing: 2) {
-                            ForEach(viewModel.project.clips) { clip in
+                        // Video Track with Transition Badges
+                        HStack(spacing: 4) {
+                            ForEach(Array(viewModel.project.clips.enumerated()), id: \.element.id) { idx, clip in
                                 ClipCellView(
                                     clip: clip,
                                     width: max(36, CGFloat(clip.effectiveDuration) * viewModel.timelineScale),
@@ -28,6 +27,24 @@ struct TimelineView: View {
                                 .onTapGesture {
                                     viewModel.selectedClipID = clip.id
                                 }
+
+                                if idx < viewModel.project.clips.count - 1 {
+                                    Menu {
+                                        ForEach(TransitionType.allCases) { t in
+                                            Button(t.rawValue) {
+                                                viewModel.selectedClipID = clip.id
+                                                viewModel.updateSelectedClip { $0.transitionOut = t }
+                                            }
+                                        }
+                                    } label: {
+                                        Image(systemName: clip.transitionOut == .none ? "square.split.2x1" : "sparkles")
+                                            .font(.caption2)
+                                            .foregroundColor(clip.transitionOut == .none ? .gray : Color(hex: "#00F0FF"))
+                                            .frame(width: 22, height: 22)
+                                            .background(Color(hex: "#232332"))
+                                            .clipShape(RoundedRectangle(cornerRadius: 4))
+                                    }
+                                }
                             }
 
                             Button {
@@ -35,7 +52,7 @@ struct TimelineView: View {
                             } label: {
                                 RoundedRectangle(cornerRadius: 6)
                                     .fill(Color(hex: "#232332"))
-                                    .frame(width: 44, height: 52)
+                                    .frame(width: 44, height: 50)
                                     .overlay(
                                         Image(systemName: "plus")
                                             .foregroundColor(.white)
@@ -53,10 +70,10 @@ struct TimelineView: View {
                                         .foregroundColor(.white)
                                         .padding(.horizontal, 8)
                                         .frame(
-                                            width: max(50, CGFloat(overlay.duration) * viewModel.timelineScale),
-                                            height: 24
+                                            width: max(54, CGFloat(overlay.duration) * viewModel.timelineScale),
+                                            height: 22
                                         )
-                                        .background(Color(hex: "#E17055").opacity(0.85))
+                                        .background(Color(hex: "#E17055").opacity(0.88))
                                         .clipShape(RoundedRectangle(cornerRadius: 5))
                                         .onTapGesture {
                                             viewModel.selectedTextID = overlay.id
@@ -66,12 +83,12 @@ struct TimelineView: View {
                             }
                         }
 
-                        // Audio Track
+                        // Audio / Voiceover Track
                         if !viewModel.project.audioClips.isEmpty {
                             HStack(spacing: 4) {
                                 ForEach(viewModel.project.audioClips) { audio in
                                     HStack(spacing: 4) {
-                                        Image(systemName: "waveform")
+                                        Image(systemName: audio.isVoiceover ? "mic.fill" : "waveform")
                                         Text(audio.title)
                                             .lineLimit(1)
                                     }
@@ -79,17 +96,24 @@ struct TimelineView: View {
                                     .foregroundColor(.white)
                                     .padding(.horizontal, 8)
                                     .frame(
-                                        width: max(60, CGFloat(audio.duration) * viewModel.timelineScale),
-                                        height: 24
+                                        width: max(64, CGFloat(audio.duration) * viewModel.timelineScale),
+                                        height: 22
                                     )
-                                    .background(Color(hex: "#0984E3").opacity(0.85))
+                                    .background(audio.isVoiceover ? Color(hex: "#6C5CE7").opacity(0.9) : Color(hex: "#0984E3").opacity(0.9))
                                     .clipShape(RoundedRectangle(cornerRadius: 5))
+                                    .contextMenu {
+                                        Button(role: .destructive) {
+                                            viewModel.deleteAudioClip(audio.id)
+                                        } label: {
+                                            Label("Delete Audio", systemImage: "trash")
+                                        }
+                                    }
                                 }
                             }
                         }
                     }
                     .padding(.horizontal, halfWidth)
-                    .padding(.vertical, 10)
+                    .padding(.vertical, 8)
                 }
                 .gesture(
                     DragGesture()
@@ -105,7 +129,6 @@ struct TimelineView: View {
                         }
                 )
 
-                // Center Playhead Needle
                 Rectangle()
                     .fill(Color.white)
                     .frame(width: 2)
@@ -141,11 +164,11 @@ struct ClipCellView: View {
                 Image(uiImage: img)
                     .resizable()
                     .scaledToFill()
-                    .frame(width: width / max(1, CGFloat(thumbs.count)), height: 52)
+                    .frame(width: width / max(1, CGFloat(thumbs.count)), height: 50)
                     .clipped()
             }
         }
-        .frame(width: width, height: 52)
+        .frame(width: width, height: 50)
         .background(Color(hex: "#252535"))
         .clipShape(RoundedRectangle(cornerRadius: 6))
         .overlay(
