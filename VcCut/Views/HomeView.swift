@@ -1,11 +1,14 @@
 import SwiftUI
 import PhotosUI
+import AVFoundation
 
 struct HomeView: View {
     @EnvironmentObject var store: ProjectStore
     @State private var selectedItems: [PhotosPickerItem] = []
     @State private var activeProject: VideoProject?
     @State private var isImporting = false
+    @State private var renamingProject: VideoProject?
+    @State private var renameText = ""
 
     var body: some View {
         NavigationStack {
@@ -37,6 +40,20 @@ struct HomeView: View {
                 if let project = activeProject {
                     EditorView(viewModel: EditorViewModel(project: project, store: store))
                 }
+            }
+            .alert("Rename Project", isPresented: Binding(
+                get: { renamingProject != nil },
+                set: { if !$0 { renamingProject = nil } }
+            )) {
+                TextField("Project Name", text: $renameText)
+                Button("Save") {
+                    if var p = renamingProject, !renameText.trimmingCharacters(in: .whitespaces).isEmpty {
+                        p.name = renameText
+                        store.upsert(p)
+                    }
+                    renamingProject = nil
+                }
+                Button("Cancel", role: .cancel) { renamingProject = nil }
             }
         }
     }
@@ -81,12 +98,12 @@ struct HomeView: View {
                 Text("New Project")
                     .font(.title3.bold())
                     .foregroundColor(.black)
-                Text("Select videos to edit on multi-track timeline")
+                Text("Multi-track • Transitions • Voiceover • 4K Export")
                     .font(.caption)
                     .foregroundColor(.black.opacity(0.75))
             }
             .frame(maxWidth: .infinity)
-            .padding(.vertical, 32)
+            .padding(.vertical, 30)
             .background(
                 LinearGradient(
                     colors: [Color(hex: "#00F0FF"), Color(hex: "#00C2FF")],
@@ -104,10 +121,10 @@ struct HomeView: View {
 
     private var quickToolsStrip: some View {
         HStack(spacing: 12) {
-            quickTile(icon: "wand.and.stars", title: "Auto Cut", color: "#A29BFE")
-            quickTile(icon: "waveform", title: "Audio", color: "#FD79A8")
-            quickTile(icon: "captions.bubble", title: "Text", color: "#55EFC4")
-            quickTile(icon: "camera.filters", title: "Filters", color: "#FFEAA7")
+            quickTile(icon: "wand.and.stars", title: "Effects", color: "#A29BFE")
+            quickTile(icon: "mic.fill", title: "Voiceover", color: "#FD79A8")
+            quickTile(icon: "captions.bubble", title: "Text Pro", color: "#55EFC4")
+            quickTile(icon: "slider.horizontal.3", title: "Adjust", color: "#FFEAA7")
         }
     }
 
@@ -156,10 +173,21 @@ struct HomeView: View {
                         ProjectRowCard(project: project, store: store)
                     }
                     .contextMenu {
+                        Button {
+                            renameText = project.name
+                            renamingProject = project
+                        } label: {
+                            Label("Rename", systemImage: "pencil")
+                        }
+                        Button {
+                            store.duplicate(project)
+                        } label: {
+                            Label("Duplicate", systemImage: "plus.square.on.square")
+                        }
                         Button(role: .destructive) {
                             store.delete(project)
                         } label: {
-                            Label("Delete Project", systemImage: "trash")
+                            Label("Delete", systemImage: "trash")
                         }
                     }
                 }
