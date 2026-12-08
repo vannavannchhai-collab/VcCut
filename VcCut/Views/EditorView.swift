@@ -199,7 +199,6 @@ struct EditorView: View {
                             )
                     }
                 }
-            }
                 // Freehand Drawings Layer
                 ForEach(viewModel.project.drawings) { stroke in
                     if viewModel.currentTime >= stroke.startTime &&
