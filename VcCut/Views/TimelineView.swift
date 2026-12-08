@@ -15,115 +15,9 @@ struct TimelineView: View {
                 ScrollView(.horizontal, showsIndicators: false) {
                     VStack(alignment: .leading, spacing: 8) {
                         timeRuler
-
-                        HStack(spacing: 4) {
-                            ForEach(Array(viewModel.project.clips.enumerated()), id: \.element.id) { idx, clip in
-                                ClipCellView(
-                                    clip: clip,
-                                    width: max(36, CGFloat(clip.effectiveDuration) * viewModel.timelineScale),
-                                    isSelected: viewModel.selectedClipID == clip.id,
-                                    store: store
-                                )
-                                .onTapGesture {
-                                    viewModel.selectedClipID = clip.id
-                                }
-
-                                if idx < viewModel.project.clips.count - 1 {
-                                    Menu {
-                                        ForEach(TransitionType.allCases) { t in
-                                            Button(t.rawValue) {
-                                                viewModel.selectedClipID = clip.id
-                                                viewModel.updateSelectedClip { $0.transitionOut = t }
-                                            }
-                                        }
-                                    } label: {
-                                        Image(systemName: clip.transitionOut == .none ? "square.split.2x1" : "sparkles")
-                                            .font(.caption2)
-                                            .foregroundColor(clip.transitionOut == .none ? .gray : Color(hex: "#00F0FF"))
-                                            .frame(width: 22, height: 22)
-                                            .background(Color(hex: "#232332"))
-                                            .clipShape(RoundedRectangle(cornerRadius: 4))
-                                    }
-                                }
-                            }
-
-                            Button {
-                                viewModel.showMediaPicker = true
-                            } label: {
-                                RoundedRectangle(cornerRadius: 6)
-                                    .fill(Color(hex: "#232332"))
-                                    .frame(width: 44, height: 50)
-                                    .overlay(
-                                        Image(systemName: "plus")
-                                            .foregroundColor(.white)
-                                    )
-                            }
-                        }
-
-                        if !viewModel.project.textOverlays.isEmpty {
-                            HStack(spacing: 4) {
-                                ForEach(viewModel.project.textOverlays) { overlay in
-                                    Text(overlay.text)
-                                        .font(.caption2.bold())
-                                        .lineLimit(1)
-                                        .foregroundColor(.white)
-                                        .padding(.horizontal, 8)
-                                        .frame(
-                                            width: max(54, CGFloat(overlay.duration) * viewModel.timelineScale),
-                                            height: 22
-                                        )
-                                        .background(Color(hex: "#E17055").opacity(0.88))
-                                        .clipShape(RoundedRectangle(cornerRadius: 5))
-                                        .onTapGesture {
-                                            viewModel.selectedTextID = overlay.id
-                                            viewModel.activeToolTab = .text
-                                        }
-                                }
-                            }
-                        }
-
-                        if !viewModel.project.audioClips.isEmpty {
-                            HStack(spacing: 4) {
-                                ForEach(viewModel.project.audioClips) { audio in
-                                    ZStack(alignment: .leading) {
-                                        WaveformScrubber(
-                                            drawer: BarDrawer(config: .init(barWidth: 2, spacing: 2, minBarHeight: 2, cornerRadius: 1)),
-                                            url: store.mediaURL(for: audio.fileName),
-                                            progress: .constant(1.0)
-                                        )
-                                        .waveformScrubberStyle(
-                                            DefaultWaveformScrubberStyle(
-                                                active: .white.opacity(0.65),
-                                                inactive: .white.opacity(0.25)
-                                            )
-                                        )
-                                        .allowsHitTesting(false)
-
-                                        HStack(spacing: 4) {
-                                            Image(systemName: audio.isVoiceover ? "mic.fill" : "waveform")
-                                            Text(audio.title)
-                                                .lineLimit(1)
-                                        }
-                                        .font(.caption2.bold())
-                                        .foregroundColor(.white)
-                                        .padding(.horizontal, 6)
-                                    }
-                                    .frame(
-                                        width: max(72, CGFloat(audio.duration) * viewModel.timelineScale),
-                                        height: 28
-                                    )
-                                    .background(audio.isVoiceover ? Color(hex: "#6C5CE7").opacity(0.85) : Color(hex: "#0984E3").opacity(0.85))
-                                    .clipShape(RoundedRectangle(cornerRadius: 5))
-                                    .contextMenu {
-                                        Button(role: .destructive) {
-                                            viewModel.deleteAudioClip(audio.id)
-                                        } label: {
-                                            Label("Delete Audio", systemImage: "trash")
-                                        }
-                                    }
-                                }
-                            }
-                        }
+                        clipsTrack
+                        textTrack
+                        audioTrack
                     }
                     .padding(.horizontal, halfWidth)
                     .padding(.vertical, 8)
@@ -147,6 +41,123 @@ struct TimelineView: View {
                     .frame(width: 2)
                     .frame(maxHeight: .infinity)
                     .shadow(color: .black, radius: 2)
+            }
+        }
+    }
+
+    private var clipsTrack: some View {
+        HStack(spacing: 4) {
+            ForEach(Array(viewModel.project.clips.enumerated()), id: \.element.id) { idx, clip in
+                ClipCellView(
+                    clip: clip,
+                    width: max(36, CGFloat(clip.effectiveDuration) * viewModel.timelineScale),
+                    isSelected: viewModel.selectedClipID == clip.id,
+                    store: store
+                )
+                .onTapGesture {
+                    viewModel.selectedClipID = clip.id
+                }
+
+                if idx < viewModel.project.clips.count - 1 {
+                    Menu {
+                        ForEach(TransitionType.allCases) { t in
+                            Button(t.rawValue) {
+                                viewModel.selectedClipID = clip.id
+                                viewModel.updateSelectedClip { $0.transitionOut = t }
+                            }
+                        }
+                    } label: {
+                        Image(systemName: clip.transitionOut == .none ? "square.split.2x1" : "sparkles")
+                            .font(.caption2)
+                            .foregroundColor(clip.transitionOut == .none ? .gray : Color(hex: "#00F0FF"))
+                            .frame(width: 22, height: 22)
+                            .background(Color(hex: "#232332"))
+                            .clipShape(RoundedRectangle(cornerRadius: 4))
+                    }
+                }
+            }
+
+            Button {
+                viewModel.showMediaPicker = true
+            } label: {
+                RoundedRectangle(cornerRadius: 6)
+                    .fill(Color(hex: "#232332"))
+                    .frame(width: 44, height: 50)
+                    .overlay(
+                        Image(systemName: "plus")
+                            .foregroundColor(.white)
+                    )
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var textTrack: some View {
+        if !viewModel.project.textOverlays.isEmpty {
+            HStack(spacing: 4) {
+                ForEach(viewModel.project.textOverlays) { overlay in
+                    Text(overlay.text)
+                        .font(.caption2.bold())
+                        .lineLimit(1)
+                        .foregroundColor(.white)
+                        .padding(.horizontal, 8)
+                        .frame(
+                            width: max(54, CGFloat(overlay.duration) * viewModel.timelineScale),
+                            height: 22
+                        )
+                        .background(Color(hex: "#E17055").opacity(0.88))
+                        .clipShape(RoundedRectangle(cornerRadius: 5))
+                        .onTapGesture {
+                            viewModel.selectedTextID = overlay.id
+                            viewModel.activeToolTab = .text
+                        }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var audioTrack: some View {
+        if !viewModel.project.audioClips.isEmpty {
+            HStack(spacing: 4) {
+                ForEach(viewModel.project.audioClips) { audio in
+                    ZStack(alignment: .leading) {
+                        WaveformScrubber(
+                            drawer: BarDrawer(config: .init(barWidth: 2, spacing: 2, minBarHeight: 2, cornerRadius: 1)),
+                            url: store.mediaURL(for: audio.fileName),
+                            progress: .constant(1.0)
+                        )
+                        .waveformScrubberStyle(
+                            DefaultWaveformScrubberStyle(
+                                active: .white.opacity(0.65),
+                                inactive: .white.opacity(0.25)
+                            )
+                        )
+                        .allowsHitTesting(false)
+
+                        HStack(spacing: 4) {
+                            Image(systemName: audio.isVoiceover ? "mic.fill" : "waveform")
+                            Text(audio.title)
+                                .lineLimit(1)
+                        }
+                        .font(.caption2.bold())
+                        .foregroundColor(.white)
+                        .padding(.horizontal, 6)
+                    }
+                    .frame(
+                        width: max(72, CGFloat(audio.duration) * viewModel.timelineScale),
+                        height: 28
+                    )
+                    .background(audio.isVoiceover ? Color(hex: "#6C5CE7").opacity(0.85) : Color(hex: "#0984E3").opacity(0.85))
+                    .clipShape(RoundedRectangle(cornerRadius: 5))
+                    .contextMenu {
+                        Button(role: .destructive) {
+                            viewModel.deleteAudioClip(audio.id)
+                        } label: {
+                            Label("Delete Audio", systemImage: "trash")
+                        }
+                    }
+                }
             }
         }
     }
