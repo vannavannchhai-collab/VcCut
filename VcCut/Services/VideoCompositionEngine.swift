@@ -20,6 +20,15 @@ enum ExportResolution: String, CaseIterable, Identifiable {
     }
 }
 
+enum ExportFPS: Int, CaseIterable, Identifiable {
+    case fps24 = 24
+    case fps30 = 30
+    case fps60 = 60
+
+    var id: Int { rawValue }
+    var label: String { "\(rawValue) fps" }
+}
+
 final class VideoCompositionEngine: @unchecked Sendable {
     private let ciContext = CIContext(options: [.useSoftwareRenderer: false])
 
@@ -27,7 +36,8 @@ final class VideoCompositionEngine: @unchecked Sendable {
         for project: VideoProject,
         mediaURLProvider: (String) -> URL,
         includeOverlaysForExport: Bool = false,
-        exportResolution: ExportResolution = .p1080
+        exportResolution: ExportResolution = .p1080,
+        exportFPS: ExportFPS = .fps30
     ) async throws -> (AVComposition, AVVideoComposition?, AVAudioMix?) {
         let composition = AVMutableComposition()
         guard let videoTrack = composition.addMutableTrack(
@@ -89,7 +99,6 @@ final class VideoCompositionEngine: @unchecked Sendable {
             }
         }
 
-        // Mix external audio & voiceover tracks
         for extraAudio in project.audioClips {
             let url = mediaURLProvider(extraAudio.fileName)
             let asset = AVURLAsset(url: url)
@@ -119,9 +128,8 @@ final class VideoCompositionEngine: @unchecked Sendable {
 
             let matchedEntry = clipMetadataRanges.first(where: { $0.0.containsTime(requestTime) })
             if let matched = matchedEntry?.1 {
-                outputImage = self.applyFilters(to: outputImage, clip: matched)
+                outputImage = self.applyFiltersAndEffects(to: outputImage, clip: matched, extent: request.sourceImage.extent)
 
-                // Orientation: rotation + flip
                 if matched.rotationDegrees != 0 || matched.isFlippedHorizontal {
                     let extent = request.sourceImage.extent
                     let cx = extent.midX
@@ -150,7 +158,6 @@ final class VideoCompositionEngine: @unchecked Sendable {
                 .translatedBy(x: tx / fitScale, y: ty / fitScale)
             var foreground = outputImage.transformed(by: fgTransform)
 
-            // Transition effect near end of clip
             if let (range, clip) = matchedEntry, clip.transitionOut != .none {
                 let remaining = CMTimeSubtract(range.end, requestTime).seconds
                 if remaining >= 0 && remaining <= clip.transitionDuration {
@@ -181,7 +188,6 @@ final class VideoCompositionEngine: @unchecked Sendable {
                 }
             }
 
-            // Canvas Background
             let bgImage: CIImage
             switch bgStyle {
             case .black:
@@ -203,7 +209,7 @@ final class VideoCompositionEngine: @unchecked Sendable {
             request.finish(with: composited, context: self.ciContext)
         }
         videoComposition.renderSize = renderSize
-        videoComposition.frameDuration = CMTime(value: 1, timescale: 30)
+        videoComposition.frameDuration = CMTime(value: 1, timescale: Int32(exportFPS.rawValue))
 
         if includeOverlaysForExport && (!project.textOverlays.isEmpty || !project.stickers.isEmpty) {
             let parentLayer = CALayer()
@@ -275,7 +281,7 @@ final class VideoCompositionEngine: @unchecked Sendable {
         return (composition, videoComposition, audioMix)
     }
 
-    private func applyFilters(to image: CIImage, clip: TrackClip) -> CIImage {
+    private func applyFiltersAndEffects(to image: CIImage, clip: TrackClip, extent: CGRect) -> CIImage {
         var result = image
 
         if let controls = CIFilter(name: "CIColorControls") {
@@ -306,12 +312,50 @@ final class VideoCompositionEngine: @unchecked Sendable {
             }
             if let out = fx.outputImage { result = out }
         }
+
+        switch clip.effect {
+        case .none:
+            break
+        case .bloom:
+            if let bloom = CIFilter(name: "CIBloom") {
+                bloom.setValue(result, forKey: kCIInputImageKey)
+                bloom.setValue(12.0, forKey: kCIInputRadiusKey)
+                bloom.setValue(0.8, forKey: kCIInputIntensityKey)
+                if let out = bloom.outputImage { result = out }
+            }
+        case .zoomBlur:
+            if let zb = CIFilter(name: "CIZoomBlur") {
+                zb.setValue(result, forKey: kCIInputImageKey)
+                zb.setValue(CIVector(x: extent.midX, y: extent.midY), forKey: kCIInputCenterKey)
+                zb.setValue(12.0, forKey: "inputAmount")
+                if let out = zb.outputImage { result = out }
+            }
+        case .pixelate:
+            if let pix = CIFilter(name: "CIPixellate") {
+                pix.setValue(result, forKey: kCIInputImageKey)
+                pix.setValue(18.0, forKey: kCIInputScaleKey)
+                if let out = pix.outputImage { result = out }
+            }
+        case .comic:
+            if let comic = CIFilter(name: "CIComicEffect") {
+                comic.setValue(result, forKey: kCIInputImageKey)
+                if let out = comic.outputImage { result = out }
+            }
+        case .halftone:
+            if let ht = CIFilter(name: "CICMYKHalftone") {
+                ht.setValue(result, forKey: kCIInputImageKey)
+                ht.setValue(8.0, forKey: kCIInputWidthKey)
+                if let out = ht.outputImage { result = out }
+            }
+        }
+
         return result
     }
 
     func exportProject(
         _ project: VideoProject,
         resolution: ExportResolution,
+        fps: ExportFPS,
         mediaURLProvider: (String) -> URL,
         progressHandler: @escaping @Sendable (Float) -> Void
     ) async throws -> URL {
@@ -319,7 +363,8 @@ final class VideoCompositionEngine: @unchecked Sendable {
             for: project,
             mediaURLProvider: mediaURLProvider,
             includeOverlaysForExport: true,
-            exportResolution: resolution
+            exportResolution: resolution,
+            exportFPS: fps
         )
 
         let outputURL = FileManager.default.temporaryDirectory
