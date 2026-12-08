@@ -52,15 +52,7 @@ struct EditorView: View {
             }
             .environmentObject(store)
         }
-        .fileImporter(
-            isPresented: $viewModel.showAudioImporter,
-            allowedContentTypes: [.audio, .mp3, .mpeg4Audio, .wav],
-            allowsMultipleSelection: false
-        ) { result in
-            if case .success(let urls) = result, let url = urls.first {
-                Task { await importAudioFile(url) }
-            }
-        }
+
     }
 
     private func importAudioFile(_ url: URL) async {
