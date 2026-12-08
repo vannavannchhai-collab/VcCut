@@ -7,12 +7,13 @@ struct MediaPickerView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var selectedItems: [PhotosPickerItem] = []
     @State private var isLoading = false
+    @State private var showCamera = false
 
     let onSelect: ([TrackClip]) -> Void
 
     var body: some View {
         NavigationStack {
-            VStack(spacing: 20) {
+            VStack(spacing: 16) {
                 PhotosPicker(selection: $selectedItems, maxSelectionCount: 10, matching: .any(of: [.videos, .images])) {
                     Label("Choose Videos or Photos", systemImage: "photo.on.rectangle.angled")
                         .font(.headline)
@@ -22,18 +23,45 @@ struct MediaPickerView: View {
                         .background(Color(hex: "#00F0FF"))
                         .clipShape(RoundedRectangle(cornerRadius: 14))
                 }
-                .padding()
+
+                Button {
+                    showCamera = true
+                } label: {
+                    Label("Record with Camera", systemImage: "video.fill")
+                        .font(.headline)
+                        .foregroundColor(.white)
+                        .padding()
+                        .frame(maxWidth: .infinity)
+                        .background(Color(hex: "#252535"))
+                        .clipShape(RoundedRectangle(cornerRadius: 14))
+                }
 
                 if isLoading {
                     ProgressView("Adding clips...")
                 }
                 Spacer()
             }
+            .padding()
             .background(Color(hex: "#0D0D12").ignoresSafeArea())
             .navigationTitle("Add Clips")
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("Close") { dismiss() }
+                }
+            }
+            .sheet(isPresented: $showCamera) {
+                CameraRecorderView { url in
+                    Task {
+                        isLoading = true
+                        let fileName = "\(UUID().uuidString).mov"
+                        let dest = store.mediaURL(for: fileName)
+                        try? FileManager.default.copyItem(at: url, to: dest)
+                        let asset = AVURLAsset(url: dest)
+                        let dur = (try? await asset.load(.duration).seconds) ?? 5.0
+                        isLoading = false
+                        onSelect([TrackClip(mediaFileName: fileName, sourceDuration: dur, trimEnd: dur)])
+                        dismiss()
+                    }
                 }
             }
             .onChange(of: selectedItems) { items in
